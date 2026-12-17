@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SaaSPlatform.Api/SaaSPlatform.Api.csproj" />
+    <Project Path="src/SaaSPlatform.Core/SaaSPlatform.Core.csproj" />
+    <Project Path="src/SaaSPlatform.Infrastructure/SaaSPlatform.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SaaSPlatform.IntegrationTests/SaaSPlatform.IntegrationTests.csproj" />
+    <Project Path="tests/SaaSPlatform.UnitTests/SaaSPlatform.UnitTests.csproj" />
+  </Folder>
+</Solution>
