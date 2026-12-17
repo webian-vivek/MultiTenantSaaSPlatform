@@ -1,23 +1,80 @@
+using System.Text;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+using SaaSPlatform.Api.Auth;
 using SaaSPlatform.Infrastructure;
+using SaaSPlatform.Infrastructure.Data;
+using SaaSPlatform.Infrastructure.Identity;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
+builder.Services.AddProblemDetails();
 builder.Services.AddHealthChecks();
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddInfrastructure(builder.Configuration);
+
+// JWT authentication. Fail at startup if the signing key is missing or too short, rather than at the first login.
+var jwt = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
+if (Encoding.UTF8.GetByteCount(jwt.SigningKey) < 32)
+{
+    throw new InvalidOperationException("Jwt:SigningKey must be at least 32 characters. Set it with user-secrets or an environment variable.");
+}
+
+builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
+builder.Services.AddScoped<JwtTokenService>();
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        // Keep claim names exactly as written in the token ("sub", "role", "tenant_id") instead of renaming them to long URIs.
+        options.MapInboundClaims = false;
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidIssuer = jwt.Issuer,
+            ValidAudience = jwt.Audience,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.SigningKey)),
+            NameClaimType = JwtRegisteredClaimNames.Sub,
+            RoleClaimType = JwtTokenService.RoleClaim,
+            ClockSkew = TimeSpan.FromMinutes(1),
+        };
+    });
+
+// Secure by default: every endpoint needs a logged-in user unless it says [AllowAnonymous].
+// A new controller can't be left open by forgetting an attribute.
+builder.Services.AddAuthorizationBuilder()
+    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 
 var app = builder.Build();
 
+app.UseExceptionHandler();
+
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();
+    app.MapOpenApi().AllowAnonymous();
+
+    // Convenient while developing. A real deployment would run migrations as a separate step.
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    if (db.Database.IsSqlServer())
+    {
+        await db.Database.MigrateAsync();
+    }
 }
+
+await RoleSeeder.SeedAsync(app.Services);
+
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.MapControllers();
 
 // "Live" only says the process is running. A "ready" check for SQL Server and Redis comes in the last step.
-app.MapHealthChecks("/health/live");
+app.MapHealthChecks("/health/live").AllowAnonymous();
 
 app.Run();
 

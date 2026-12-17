@@ -1,16 +1,21 @@
 using System.Net;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Shouldly;
 
 namespace SaaSPlatform.IntegrationTests;
 
 // Starts the real API in memory and calls it over HTTP, so this proves the app boots and routes requests.
-public class HealthEndpointTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
+public sealed class HealthEndpointTests : IAsyncLifetime
 {
+    private readonly ApiFactory _factory = new();
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync() => await _factory.DisposeAsync();
+
     [Fact]
-    public async Task Live_health_check_returns_200()
+    public async Task Live_health_check_returns_200_without_a_token()
     {
-        var client = factory.CreateClient();
+        using var client = _factory.CreateClient();
 
         var response = await client.GetAsync(new Uri("/health/live", UriKind.Relative));
 

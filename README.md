@@ -21,7 +21,7 @@ The task tracker is deliberately basic: the real subject is multi-tenancy, secur
 
 ## Tech stack
 
-ASP.NET Core (.NET 10), EF Core 10, SQL Server, Redis, Docker. Free and open-source packages only.
+ASP.NET Core (.NET 10), EF Core 10, SQL Server, ASP.NET Core Identity with JWT, Redis, Docker. Free and open-source packages only.
 
 ## Run it locally
 
@@ -44,7 +44,47 @@ PowerShell:
 Invoke-RestMethod http://localhost:5130/health/live
 ```
 
-It returns `Healthy`.
+It returns `Healthy`. In development the API applies the EF Core migrations on start, so the database is created for you.
+
+### Sign up an organisation and log in
+
+Every endpoint except `/health/live`, `/api/auth/signup` and `/api/auth/login` needs a token.
+Sign-up creates the organisation (tenant) on the Free plan and makes you its Owner, in one database transaction.
+
+```bash
+curl -X POST http://localhost:5130/api/auth/signup -H "Content-Type: application/json" \
+  -d '{"organisationName":"Acme Ltd","email":"owner@acme.test","password":"Owner_Passw0rd!"}'
+
+TOKEN=$(curl -s -X POST http://localhost:5130/api/auth/login -H "Content-Type: application/json" \
+  -d '{"email":"owner@acme.test","password":"Owner_Passw0rd!"}' | jq -r .accessToken)
+
+curl http://localhost:5130/api/auth/me -H "Authorization: Bearer $TOKEN"
+```
+
+PowerShell:
+
+```powershell
+$api = "http://localhost:5130"
+Invoke-RestMethod "$api/api/auth/signup" -Method Post -ContentType "application/json" `
+  -Body '{"organisationName":"Acme Ltd","email":"owner@acme.test","password":"Owner_Passw0rd!"}'
+
+$login = Invoke-RestMethod "$api/api/auth/login" -Method Post -ContentType "application/json" `
+  -Body '{"email":"owner@acme.test","password":"Owner_Passw0rd!"}'
+$auth = @{ Authorization = "Bearer $($login.accessToken)" }
+
+Invoke-RestMethod "$api/api/auth/me" -Headers $auth
+```
+
+`/api/auth/me` shows your user id, email, `tenantId` and roles, all read from the token.
+
+| Endpoint | Who | What it does |
+|---|---|---|
+| `POST /api/auth/signup` | anyone | Creates a tenant and its Owner. 409 if the organisation name or email is taken, 400 for a weak password. |
+| `POST /api/auth/login` | anyone | Returns a JWT with `sub`, `email`, `tenant_id` and `role` claims. Five wrong passwords lock the account for 15 minutes. |
+| `GET /api/auth/me` | logged in | Shows what the token says about you. |
+
+The JWT signing key in `appsettings.Development.json` is for local use only. Anywhere else, set `Jwt__SigningKey`
+as an environment variable or with `dotnet user-secrets`.
 
 ## Project layout
 
