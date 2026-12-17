@@ -1,0 +1,29 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{json,yml,yaml,csproj,props,slnx}]
+indent_size = 2
+
+[*.cs]
+csharp_style_namespace_declarations = file_scoped:warning
+dotnet_sort_system_directives_first = true
+# LoggerMessage delegates are a micro-optimisation; plain ILogger calls keep the code readable.
+dotnet_diagnostic.CA1848.severity = none
+dotnet_diagnostic.CA1873.severity = none
+
+# Test names use underscores for readability (Method_does_thing)
+[tests/**.cs]
+dotnet_diagnostic.CA1707.severity = none
+# Test classes clean up in xUnit's IAsyncLifetime.DisposeAsync, which this rule does not recognise.
+dotnet_diagnostic.CA1001.severity = none
+
+# EF Core generates these files, so they are not held to the style rules.
+[**/Migrations/*.cs]
+generated_code = true

@@ -1,0 +1,22 @@
+# Local dependencies only. The API runs from your IDE or `dotnet run`.
+# Start it:  docker compose up -d
+# Host ports 1435 and 6380 let this run next to Projects 1 and 3 without clashing.
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer # free for development and testing
+      MSSQL_SA_PASSWORD: ${SQL_SA_PASSWORD:-Dev_Passw0rd!}
+    ports:
+      - "1435:1433"
+    volumes:
+      - saas-sqlserver-data:/var/opt/mssql
+
+  redis:
+    image: redis:7-alpine # plan lookups cache and per-tenant usage counters
+    ports:
+      - "6380:6379"
+
+volumes:
+  saas-sqlserver-data:

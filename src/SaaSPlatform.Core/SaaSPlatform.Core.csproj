@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Entities, interfaces and business rules. It references nothing, so the rules can be unit tested on their own. -->
+
+</Project>
