@@ -6,7 +6,7 @@ A backend for a simple team task tracker sold as SaaS. Organisations sign up, in
 pick a plan and pay through Razorpay in test mode. Each organisation (tenant) sees only its own projects and tasks.
 The task tracker is deliberately basic: the real subject is multi-tenancy, security and subscriptions.
 
-The project was built in eight small pull requests, one per step. Each one has tests and a plain-English description.
+The project was built in eight steps, one pull request each, and every step comes with unit and integration tests.
 
 ## Features
 
@@ -455,7 +455,7 @@ This project uses the first one. The others are real options, and the choice is 
 
 Why shared: this product has many small tenants on a Free plan, so the cost and onboarding of the other two would not make sense.
 The risk of the shared model is a forgotten filter, so the app makes it hard to forget: global query filters, the tenant stamped in `SaveChanges`, a fallback policy that needs login,
-and tests that try to read another tenant's data through the tenant-owned endpoints (checked by breaking the filters on purpose).
+and tests that try to read another tenant's data through the tenant-owned endpoints (verified by temporarily removing the filters and seeing those tests fail).
 
 ## Key decisions
 
@@ -466,7 +466,7 @@ and tests that try to read another tenant's data through the tenant-owned endpoi
 - **A paid plan is never trusted forever.** The webhook sets "paid until", and a daily job is the safety net if a webhook is missed. A 2-day grace period avoids downgrading someone because Razorpay was late.
 - **Caches and counters may fail without breaking requests.** Redis down means a warning in the log, plans read from SQL Server and counting paused. Billing and isolation never depend on Redis.
 - **Limits per plan, in one table** (`PlanLimits`), used by sign-up checks, invitations, rate limiting and the API, so a limit is changed in one line.
-- **Plain, boring code.** Controllers call small services. There is no mediator, no generic repository and no AutoMapper, because for this size they would hide the logic instead of helping.
+- **Simple, readable code.** Controllers call small services. There is no mediator, no generic repository and no AutoMapper, because for this size they would hide the logic instead of helping.
 - **Free and open-source packages only.** Hangfire (core), Serilog, StackExchange.Redis, Polly and the EF Core SQL Server provider.
 
 ## What I would do next
