@@ -314,13 +314,62 @@ Send it again with the same `X-Razorpay-Event-Id`: the answer is still 200, and 
 | `GET /api/billing` | Owner | Plan, and until when Pro is paid for. |
 | `POST /api/billing/webhook` | Razorpay (signed) | Applies payment events. |
 
-### Two places where tenant isolation is not automatic
+### Places where tenant isolation is not automatic
 
 - **Users.** Login, sign-up and accepting an invitation must find a user before any tenant is known, so `AppUser` has no query filter.
   `TenantUserService` names the tenant in every query instead, and `UserAndInvitationIsolationTests` proves another tenant gets "not found".
 - **Accepting an invitation.** The person has no login yet, so there is no current tenant and the filter would hide every invitation.
   `InvitationService.AcceptAsync` is the only `IgnoreQueryFilters()` in the application code. It looks the invitation up by the hash of its secret code,
   and the new user gets the tenant stored on that invitation.
+- **Usage counts.** `TenantDailyUsage` is written by the hourly job, which has no tenant, so it has no query filter. `UsageService.GetRecentAsync` names the tenant
+  in its query, and `UsageTests` checks that tenants are counted separately.
+
+## Background jobs, usage and the plan cache
+
+### Daily expiry job (Hangfire)
+
+A paid plan normally renews through the Razorpay webhook. If the webhook never arrives (a missed event, a card that kept failing),
+a tenant would stay on Pro forever. Hangfire runs `ExpireSubscriptionsJob` every day at 02:00 UTC as a safety net:
+a Pro tenant whose paid-until date passed **more than 2 days ago** goes back to Free. The 2 days are a grace period, because Razorpay
+can be a little late with a renewal. The subscription id is kept, so a late "charged" webhook still brings Pro back.
+
+The email to the Owner is a separate Hangfire job (`ExpiryEmailJob`). If DistributedNotificationService is down, Hangfire retries only
+the email, and the downgrade is already saved. The email carries the same idempotency key on every retry, so nobody gets it twice.
+
+`FlushUsageJob` runs every hour (see below). Hangfire keeps its jobs and schedules in SQL Server. There is no Hangfire dashboard on purpose,
+because it would need its own login. Set `Hangfire:Enabled` to `false` to run without Hangfire (the tests do this).
+
+### Usage counters (Redis)
+
+Every authenticated API call adds 1 to a counter for the caller's tenant and day (`HINCRBY` on the hash `usage:yyyy-MM-dd`, which is atomic, so many API
+instances can count at the same time). Counting never breaks a request: if Redis is down, a warning is logged and the call goes on.
+Once an hour the counters are copied into the `TenantDailyUsage` table. The job writes absolute totals and never lowers a saved number,
+so running it twice, or Redis losing its data, can't make the history wrong. Without a Redis connection string an in-memory counter is used.
+
+`GET /api/usage?days=7` (Owner or Admin, 1 to 90 days) returns the tenant's calls per day, newest first, with 0 for quiet days.
+
+### Cached plan lookups
+
+A tenant's plan is read on almost every request and rarely changes, so `TenantPlanCache` caches it with HybridCache:
+a copy in memory (1 minute) and, with Redis, a shared copy (10 minutes). The billing webhook and the expiry job clear the entry when the plan changes.
+If the cache fails, the plan is read from SQL Server. One limit to know about: clearing the cache on one API instance can't clear the in-memory copies
+on the other instances, so with several instances a plan change can take up to 1 minute to reach all of them.
+
+### Try it
+
+```bash
+TOKEN=...   # the accessToken from login
+curl -H "Authorization: Bearer $TOKEN" "http://localhost:5130/api/usage?days=7"
+```
+
+PowerShell:
+
+```powershell
+Invoke-RestMethod "http://localhost:5130/api/usage?days=7" -Headers @{ Authorization = "Bearer $token" }
+```
+
+To see the jobs, run the API with SQL Server up and open the `Hangfire.Job` and `Hangfire.Set` tables (the schedules are in `Hangfire.Set` under
+`recurring-jobs`). To count calls in Redis: `docker compose exec redis redis-cli HGETALL usage:2026-12-18` (use today's date).
 
 ## Project layout
 

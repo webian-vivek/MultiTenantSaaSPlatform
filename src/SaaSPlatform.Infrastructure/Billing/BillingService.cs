@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SaaSPlatform.Core.Billing;
 using SaaSPlatform.Core.Tenants;
+using SaaSPlatform.Infrastructure.Caching;
 using SaaSPlatform.Infrastructure.Data;
 
 namespace SaaSPlatform.Infrastructure.Billing;
@@ -26,7 +27,13 @@ public enum WebhookOutcome
 }
 
 /// <summary>Starts upgrades and applies payment events from Razorpay to the tenant's plan.</summary>
-public class BillingService(AppDbContext db, ITenantProvider tenantProvider, IPaymentGateway gateway, TimeProvider clock, ILogger<BillingService> logger)
+public class BillingService(
+    AppDbContext db,
+    ITenantProvider tenantProvider,
+    IPaymentGateway gateway,
+    TenantPlanCache planCache,
+    TimeProvider clock,
+    ILogger<BillingService> logger)
 {
     private Guid TenantId => tenantProvider.TenantId ?? throw new InvalidOperationException("There is no current tenant.");
 
@@ -102,6 +109,12 @@ public class BillingService(AppDbContext db, ITenantProvider tenantProvider, IPa
             }
 
             throw;
+        }
+
+        // The plan may have changed, so the cached copy is stale. Cleared after the save, so the next read sees the new plan.
+        if (tenant is not null)
+        {
+            await planCache.InvalidateAsync(tenant.Id, ct);
         }
 
         return WebhookOutcome.Handled;

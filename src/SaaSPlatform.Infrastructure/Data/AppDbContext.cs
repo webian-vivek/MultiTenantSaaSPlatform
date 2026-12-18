@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using SaaSPlatform.Core.Billing;
 using SaaSPlatform.Core.Projects;
 using SaaSPlatform.Core.Tenants;
+using SaaSPlatform.Core.Usage;
 using SaaSPlatform.Infrastructure.Identity;
 
 namespace SaaSPlatform.Infrastructure.Data;
@@ -25,6 +26,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantProvide
     public DbSet<Invitation> Invitations => Set<Invitation>();
 
     public DbSet<ProcessedWebhookEvent> ProcessedWebhookEvents => Set<ProcessedWebhookEvent>();
+
+    public DbSet<TenantDailyUsage> TenantDailyUsage => Set<TenantDailyUsage>();
 
     public DbSet<TaskItem> Tasks => Set<TaskItem>();
 
@@ -87,6 +90,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantProvide
             entity.HasMany(p => p.Tasks).WithOne(t => t.Project).HasForeignKey(t => t.ProjectId).OnDelete(DeleteBehavior.Cascade);
 
             entity.HasQueryFilter(p => p.TenantId == CurrentTenantId);
+        });
+
+        // One row per tenant per day. Not filtered: the hourly job that saves usage has no current tenant.
+        builder.Entity<TenantDailyUsage>(entity =>
+        {
+            entity.HasKey(u => new { u.TenantId, u.Day });
+            entity.HasOne<Tenant>().WithMany().HasForeignKey(u => u.TenantId).OnDelete(DeleteBehavior.Restrict);
         });
 
         builder.Entity<Invitation>(entity =>
