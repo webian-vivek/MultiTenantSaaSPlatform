@@ -480,6 +480,22 @@ and tests that try to read another tenant's data through the tenant-owned endpoi
 - **Run the migrations as a separate deployment step**, and a staging environment that pays with Razorpay test keys in CI.
 - **Tests against real SQL Server and Redis** (for example with Testcontainers). Today the integration tests use SQLite and an in-memory counter, so the SQL Server migrations and the Hangfire schedule are only checked by hand.
 
+## Test it with Postman
+
+`postman/MultiTenantSaaSPlatform.postman_collection.json` has a request for every endpoint, in folders: health, auth, projects and tasks, tenant/invitations/users, billing, usage and platform admin.
+
+1. In Postman choose **Import** and select the file.
+2. Start the API (see "Run it locally"). The `baseUrl` variable is `http://localhost:5130`. Use `http://localhost:8081` if you run the API in Docker.
+3. Run **Auth > Sign up**, then **Auth > Login**. Login saves the token in a collection variable, and every other request uses it.
+4. Run **Projects and tasks > Create project**, then the task requests. Each one saves the ids it needs (`projectId`, `taskId`), so you can run them in order.
+
+To see tenant isolation, change the `email` variable (and sign-up body), sign up and log in a second organisation, then ask for the first one's project id: you get 404.
+
+Notes:
+- **Invitations:** with `Notifications:Enabled=false` the invitation email is written to the API console. Copy the code into the `inviteToken` variable, then run **Accept invitation**.
+- **Billing:** the real checkout needs the Razorpay settings (see "Billing with Razorpay"). To test without a public URL, set the `webhookSecret` variable to your `Razorpay__WebhookSecret`, run **Start checkout**, then **Simulate webhook (charged)**. Its pre-request script signs the body the same way Razorpay does.
+- **Platform admin:** set `Platform__AdminEmails__0`, sign up with that email, put it in the `adminEmail` variable, then run **Admin login** and the admin requests.
+
 ## Project layout
 
 ```
@@ -490,6 +506,7 @@ src/
 tests/
   SaaSPlatform.UnitTests/        business rules, without a database
   SaaSPlatform.IntegrationTests/ the real API in memory, called over HTTP
+postman/                         Postman collection for trying every endpoint
 ```
 
 Dependencies point inward: `Api` uses `Core` and `Infrastructure`, `Infrastructure` uses `Core`, and `Core` uses nothing.
