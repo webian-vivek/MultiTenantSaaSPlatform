@@ -12,7 +12,7 @@ namespace SaaSPlatform.Api.Auth;
 public class JwtTokenService(IOptions<JwtOptions> options, IOptions<PlatformOptions> platform, TimeProvider clock)
 {
     /// <summary>
-    /// The tenant the user belongs to. Step 3 reads this claim on every request to decide which rows the user can see.
+    /// The tenant the user belongs to. Every request reads this claim to decide which rows the user can see.
     /// It is safe to trust because the token is signed: a client can't change it without breaking the signature.
     /// </summary>
     public const string TenantIdClaim = "tenant_id";

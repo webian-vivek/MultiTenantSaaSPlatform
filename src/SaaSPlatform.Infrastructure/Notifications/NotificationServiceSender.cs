@@ -4,7 +4,7 @@ using SaaSPlatform.Core.Notifications;
 namespace SaaSPlatform.Infrastructure.Notifications;
 
 /// <summary>
-/// Sends the email by calling POST /api/notifications on DistributedNotificationService (Project 1).
+/// Sends the email by calling POST /api/notifications on DistributedNotificationService.
 /// Retries on network errors and 5xx answers are added to the HttpClient in DependencyInjection (Polly).
 /// </summary>
 public sealed class NotificationServiceSender(HttpClient http) : INotificationSender
