@@ -116,7 +116,7 @@
                 }
               }
             },
-            "description": "Creates a tenant on the Free plan and its Owner. Run this once; a second run returns 409 because the email is taken.",
+            "description": "Creates a tenant on the Free plan and its Owner. If you run it again with the same email the API answers 409, which this request accepts.",
             "auth": {
               "type": "noauth"
             }
@@ -127,7 +127,11 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status is 201', () => pm.response.to.have.status(201));"
+                  "if (pm.response.code === 409) {",
+                  "  pm.test('Already signed up (409). That is fine on a second run, just continue to Login.', () => pm.expect(pm.response.code).to.eql(409));",
+                  "} else {",
+                  "  pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "}"
                 ]
               }
             }
@@ -668,7 +672,11 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status is 201', () => pm.response.to.have.status(201));"
+                  "if (pm.response.code === 409) {",
+                  "  pm.test('Already invited or registered (409). That is fine on a second run.', () => pm.expect(pm.response.code).to.eql(409));",
+                  "} else {",
+                  "  pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "}"
                 ]
               }
             }
