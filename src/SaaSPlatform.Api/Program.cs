@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using SaaSPlatform.Api.Auth;
+using SaaSPlatform.Api.RateLimiting;
 using SaaSPlatform.Api.Tenancy;
 using SaaSPlatform.Core;
 using SaaSPlatform.Core.Tenants;
@@ -36,7 +37,9 @@ if (Encoding.UTF8.GetByteCount(jwt.SigningKey) < 32)
 }
 
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
+builder.Services.Configure<PlatformOptions>(builder.Configuration.GetSection(PlatformOptions.SectionName));
 builder.Services.AddScoped<JwtTokenService>();
+builder.Services.AddTenantRateLimiting(builder.Configuration);
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -59,7 +62,8 @@ builder.Services
 builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
     .AddPolicy(Policies.CanManageUsers, policy => policy.RequireRole(Roles.Owner, Roles.Admin))
-    .AddPolicy(Policies.CanManageBilling, policy => policy.RequireRole(Roles.Owner));
+    .AddPolicy(Policies.CanManageBilling, policy => policy.RequireRole(Roles.Owner))
+    .AddPolicy(Policies.PlatformAdmin, policy => policy.RequireClaim(Policies.PlatformAdminClaim, "true"));
 
 var app = builder.Build();
 
@@ -81,7 +85,9 @@ if (app.Environment.IsDevelopment())
 await RoleSeeder.SeedAsync(app.Services);
 
 app.UseAuthentication();
-app.UseMiddleware<SaaSPlatform.Api.Usage.UsageCountingMiddleware>();
+app.UseMiddleware<SaaSPlatform.Api.RateLimiting.TenantPlanMiddleware>();
+app.UseRateLimiter();
+app.UseMiddleware<SaaSPlatform.Api.Usage.UsageCountingMiddleware>(); // after the limiter: refused calls are not counted
 app.UseAuthorization();
 
 app.MapControllers();

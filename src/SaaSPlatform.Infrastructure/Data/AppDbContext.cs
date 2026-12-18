@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using SaaSPlatform.Core.Billing;
 using SaaSPlatform.Core.Projects;
 using SaaSPlatform.Core.Tenants;
@@ -134,6 +135,20 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantProvide
     {
         StampAndGuardTenant();
         return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(configurationBuilder);
+
+        base.ConfigureConventions(configurationBuilder);
+
+        // Only the integration tests use SQLite, and SQLite can't sort or compare a DateTimeOffset in SQL.
+        // Storing it as a number there fixes that. SQL Server keeps its normal datetimeoffset column.
+        if (Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite")
+        {
+            configurationBuilder.Properties<DateTimeOffset>().HaveConversion<DateTimeOffsetToBinaryConverter>();
+        }
     }
 
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)

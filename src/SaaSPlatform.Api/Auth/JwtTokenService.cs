@@ -9,7 +9,7 @@ using SaaSPlatform.Infrastructure.Identity;
 namespace SaaSPlatform.Api.Auth;
 
 /// <summary>Creates the signed token a client sends back as <c>Authorization: Bearer ...</c>.</summary>
-public class JwtTokenService(IOptions<JwtOptions> options, TimeProvider clock)
+public class JwtTokenService(IOptions<JwtOptions> options, IOptions<PlatformOptions> platform, TimeProvider clock)
 {
     /// <summary>
     /// The tenant the user belongs to. Step 3 reads this claim on every request to decide which rows the user can see.
@@ -34,6 +34,11 @@ public class JwtTokenService(IOptions<JwtOptions> options, TimeProvider clock)
             new(JwtRegisteredClaimNames.Email, user.Email ?? string.Empty),
             new(TenantIdClaim, user.TenantId.ToString("D", CultureInfo.InvariantCulture)),
         };
+        if (user.Email is { } email && platform.Value.AdminEmails.Contains(email, StringComparer.OrdinalIgnoreCase))
+        {
+            claims.Add(new Claim(Policies.PlatformAdminClaim, "true"));
+        }
+
         claims.AddRange(roles.Select(role => new Claim(RoleClaim, role)));
 
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(settings.SigningKey));

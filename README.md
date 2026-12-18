@@ -321,6 +321,7 @@ Send it again with the same `X-Razorpay-Event-Id`: the answer is still 200, and 
 - **Accepting an invitation.** The person has no login yet, so there is no current tenant and the filter would hide every invitation.
   `InvitationService.AcceptAsync` is the only `IgnoreQueryFilters()` in the application code. It looks the invitation up by the hash of its secret code,
   and the new user gets the tenant stored on that invitation.
+- **Admin reads.** `AdminService` reads every tenant on purpose and is only reachable with the `PlatformAdmin` policy.
 - **Usage counts.** `TenantDailyUsage` is written by the hourly job, which has no tenant, so it has no query filter. `UsageService.GetRecentAsync` names the tenant
   in its query, and `UsageTests` checks that tenants are counted separately.
 
@@ -370,6 +371,43 @@ Invoke-RestMethod "http://localhost:5130/api/usage?days=7" -Headers @{ Authoriza
 
 To see the jobs, run the API with SQL Server up and open the `Hangfire.Job` and `Hangfire.Set` tables (the schedules are in `Hangfire.Set` under
 `recurring-jobs`). To count calls in Redis: `docker compose exec redis redis-cli HGETALL usage:2026-12-18` (use today's date).
+
+## Platform admin and rate limiting
+
+### Admin endpoints (for the platform owner)
+
+These are for whoever runs the platform, not for a tenant's Owner. A user is a platform admin when their email is in `Platform:AdminEmails`.
+At login the token then gets a `platform_admin` claim, and the `PlatformAdmin` policy checks it. A tenant's Owner has no access.
+
+```bash
+export Platform__AdminEmails__0=you@example.com   # then sign up with that email and log in
+```
+
+PowerShell: `$env:Platform__AdminEmails__0 = "you@example.com"`
+
+Sign up with the admin email yourself before the API is public. There is no email confirmation, so anyone who registered it first would get the claim.
+
+| Endpoint | What it returns |
+|---|---|
+| `GET /api/admin/tenants?skip=0&take=50` | Every tenant: plan, paid-until date, users, projects, and calls in the last 7 days (as saved by the hourly job). `take` is 1 to 200. |
+| `GET /api/admin/tenants/{id}` | One tenant, plus its usage for the last 7 days. |
+| `GET /api/admin/billing-events?take=50` | The latest Razorpay webhook events handled, newest first. They have no tenant column, so they are not per tenant. |
+
+```powershell
+Invoke-RestMethod "http://localhost:5130/api/admin/tenants" -Headers @{ Authorization = "Bearer $token" }
+```
+
+`AdminService` is the one place that reads across tenants. Its project count switches the query filter off with `IgnoreQueryFilters()`, limited to the ids on the page.
+Other tenants' Owners get 403, which `AdminTests` checks.
+
+### Rate limiting
+
+ASP.NET Core's built-in rate limiter allows a number of calls per minute per tenant, so all users of a tenant share one limit and a noisy tenant can't slow the others.
+The limit depends on the plan (from the cached plan lookup): Free 60, Pro 600. Calls without a token (sign-up, login) are limited per IP address, 30 a minute, which slows down password guessing.
+`/health/*` and the Razorpay webhook are never limited. A refused call gets `429` and a `Retry-After` header. Change the numbers under `RateLimiting` in `appsettings.json`.
+
+Two limits to know about: the counters live in each API instance's memory, so with 3 instances a tenant can make up to 3 times the limit.
+(A shared counter in Redis would fix that.) And behind a load balancer the IP address would be the balancer's, so forwarded headers would have to be switched on first.
 
 ## Project layout
 
