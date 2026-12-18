@@ -1,6 +1,6 @@
-# Local dependencies only. The API runs from your IDE or `dotnet run`.
-# Start it:  docker compose up -d
-# Host ports 1435 and 6380 let this run next to Projects 1 and 3 without clashing.
+# Start only the dependencies (default):      docker compose up -d
+# Start them and the API in Docker:           docker compose --profile api up -d --build
+# Host ports 1435, 6380 and 8081 let this run next to Projects 1 and 3 without clashing.
 services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
@@ -12,11 +12,42 @@ services:
       - "1435:1433"
     volumes:
       - saas-sqlserver-data:/var/opt/mssql
+    healthcheck:
+      # The API waits for this, so it does not start before the database accepts connections.
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
 
   redis:
     image: redis:7-alpine # plan lookups cache and per-tenant usage counters
     ports:
       - "6380:6379"
+
+  api:
+    profiles: ["api"] # only started with --profile api, so plain `docker compose up -d` still gives just the dependencies
+    build: .
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    ports:
+      - "8081:8080"
+    environment:
+      # "Development" makes the API apply the migrations on start and use the local-only JWT key from appsettings.Development.json.
+      # That is convenient for a local demo. A real deployment would use "Production", run the migrations as a separate step,
+      # and supply its own Jwt__SigningKey, Razorpay__* and Platform__AdminEmails__0 values.
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Default: "Server=sqlserver;Database=SaaSPlatform;User Id=sa;Password=${SQL_SA_PASSWORD:-Dev_Passw0rd!};TrustServerCertificate=True"
+      ConnectionStrings__Redis: "redis:6379"
+      # Razorpay keys are not set here. Put them in a local .env file (it is git-ignored) as Razorpay__KeyId and so on.
+      Razorpay__KeyId: ${Razorpay__KeyId:-}
+      Razorpay__KeySecret: ${Razorpay__KeySecret:-}
+      Razorpay__ProPlanId: ${Razorpay__ProPlanId:-}
+      Razorpay__WebhookSecret: ${Razorpay__WebhookSecret:-}
+      Platform__AdminEmails__0: ${ADMIN_EMAIL:-}
 
 volumes:
   saas-sqlserver-data:

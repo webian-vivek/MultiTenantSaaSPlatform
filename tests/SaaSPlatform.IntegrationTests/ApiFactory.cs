@@ -60,6 +60,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     /// <summary>Stands in for Razorpay when a checkout is started.</summary>
     public FakePaymentGateway Payments { get; } = new();
 
+    /// <summary>Every log event the API wrote, so tests can check what was logged and with which properties.</summary>
+    public CapturingLogSink Logs { get; } = new();
+
     /// <summary>The live API-call counter. Tests can make it fail, like Redis being down.</summary>
     public SwitchableUsageCounter UsageCounter { get; private set; } = null!;
 
@@ -93,6 +96,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             services.AddSingleton<INotificationSender>(Emails);
             services.RemoveAll<IPaymentGateway>();
             services.AddSingleton<IPaymentGateway>(Payments);
+            services.AddSingleton<Serilog.Core.ILogEventSink>(Logs); // Serilog picks this up through ReadFrom.Services
             services.RemoveAll<IUsageCounter>();
             services.AddSingleton<IUsageCounter>(sp => UsageCounter = new SwitchableUsageCounter(sp.GetRequiredService<InMemoryUsageCounter>()));
             services.RemoveAll<TimeProvider>();
