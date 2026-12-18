@@ -155,6 +155,25 @@ namespace SaaSPlatform.Infrastructure.Data.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("SaaSPlatform.Core.Billing.ProcessedWebhookEvent", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("EventName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTimeOffset>("ProcessedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ProcessedWebhookEvents");
+                });
+
             modelBuilder.Entity("SaaSPlatform.Core.Projects.Project", b =>
                 {
                     b.Property<Guid>("Id")
@@ -284,12 +303,23 @@ namespace SaaSPlatform.Infrastructure.Data.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<DateTimeOffset?>("PlanExpiresAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("RazorpaySubscriptionId")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
                     b.Property<string>("Slug")
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("RazorpaySubscriptionId")
+                        .IsUnique()
+                        .HasFilter("[RazorpaySubscriptionId] IS NOT NULL");
 
                     b.HasIndex("Slug")
                         .IsUnique();

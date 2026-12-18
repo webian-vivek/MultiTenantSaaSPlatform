@@ -15,13 +15,13 @@ The task tracker is deliberately basic: the real subject is multi-tenancy, secur
 - Owner, Admin and Member roles, with policies such as `CanManageBilling` and `CanManageUsers`.
 - User invites by email, sent through [DistributedNotificationService](https://github.com/webian-vivek/DistributedNotificationService).
 - Free and Pro plans with user and project limits.
-- Stripe Checkout and webhooks in test mode, and a daily job that downgrades expired subscriptions.
+- Razorpay subscriptions and webhooks in test mode, and a daily job that downgrades expired subscriptions.
 - Per-tenant usage counters in Redis, cached plan lookups and per-tenant rate limiting.
 - Admin endpoints for the platform owner.
 
 ## Tech stack
 
-ASP.NET Core (.NET 10), EF Core 10, SQL Server, ASP.NET Core Identity with JWT, Redis, Docker. Free and open-source packages only.
+ASP.NET Core (.NET 10), EF Core 10, SQL Server, ASP.NET Core Identity with JWT, Razorpay (test mode), Redis, Docker. Free and open-source packages only.
 
 ## Run it locally
 
@@ -155,7 +155,7 @@ To see isolation yourself, sign up a second organisation, log in as it, and requ
 | Member | Use projects and tasks. |
 
 Two authorization policies, defined once in `Program.cs` and named in `Policies.cs`:
-`CanManageUsers` (Owner or Admin) guards `/api/users` and `/api/invitations`, and `CanManageBilling` (Owner only) guards the billing endpoints added with Stripe.
+`CanManageUsers` (Owner or Admin) guards `/api/users` and `/api/invitations`, and `CanManageBilling` (Owner only) guards the billing endpoints.
 The rules about who may change whose role are plain functions in `RoleRules.cs`, unit tested without a database:
 only an Owner can grant, take away or remove the Owner role, and the last Owner can't be demoted or removed.
 
@@ -211,8 +211,108 @@ Then Ravi logs in at `/api/auth/login` like anyone else and lands in your tenant
 | Pro | 25 | unlimited |
 
 Pending invitations count as users, so you can't send more invitations than you have room for. Going over a limit returns `409` with a message.
-The rules are in `PlanLimits.cs`. Moving to Pro through Stripe comes in the next steps. Two requests at the same moment could slip one item past a
+The rules are in `PlanLimits.cs`. Two requests at the same moment could slip one item past a
 limit, which is fine for a soft limit like this. A hard limit would need a database constraint or a lock.
+
+## Billing with Razorpay (test mode)
+
+The Owner upgrades from Free to Pro by paying for a monthly subscription on Razorpay's hosted page. Test mode is free, and no real money moves.
+
+**How it works**
+
+1. `POST /api/billing/checkout` (Owner only) creates a subscription at Razorpay for the Pro plan and returns a `paymentUrl`.
+   The subscription id is saved on the tenant, but **the plan does not change yet**: the customer may close the page without paying.
+2. The Owner pays on that page.
+3. Razorpay calls `POST /api/billing/webhook`. The call has no login, so the proof it is really Razorpay is its signature:
+   an HMAC-SHA256 of the raw body made with the webhook secret, sent in `X-Razorpay-Signature`. It is compared in constant time. A bad or missing signature gets 400.
+4. The event is matched to a tenant by **subscription id**, never by anything inside the message that a client could influence.
+5. The tenant's plan changes, and the event id is saved, in one transaction.
+
+| Event | What happens |
+|---|---|
+| `subscription.charged`, `subscription.activated` | Pro, paid until the end of the billing period (`current_end`). Every renewal moves that date forward. |
+| `subscription.halted` | Razorpay gave up retrying a failed payment: back to Free. The subscription is kept, so a later successful charge restores Pro. |
+| `subscription.cancelled`, `subscription.completed` | Back to Free, and the subscription is unlinked so the tenant can subscribe again. |
+| anything else (for example `subscription.pending`, a failed attempt that will be retried) | Recorded and ignored. |
+
+**Why it is safe to receive the same event twice.** Razorpay can send an event more than once, and its `X-Razorpay-Event-Id` is the same each time.
+The ids of handled events are stored in `ProcessedWebhookEvents`. A repeated id is answered with 200 and skipped. If two copies arrive at the very same moment,
+the primary key on the id lets only one save, and the other's changes are rolled back. `BillingTests.The_same_event_sent_twice_is_applied_once` replays an old "charged" event after a "halted" one and checks the tenant stays on Free.
+Razorpay's signature has no timestamp, so this event id is also what stops an old captured message from being replayed.
+
+**Downgrading does not delete anything.** Existing users and projects stay. The tenant just can't add more until it is under the Free limits.
+
+### Set it up
+
+1. Sign up at [razorpay.com](https://razorpay.com) and switch the dashboard to **Test Mode**.
+2. Generate a test **API key**. You get a Key Id (starts `rzp_test_`) and a Key Secret.
+3. Under **Subscriptions → Plans**, create a monthly plan called "Pro" with the price you like. Copy its plan id (starts `plan_`). The price lives in Razorpay, not in the code.
+4. Keep the secrets out of the repository. PowerShell:
+
+```powershell
+cd src\SaaSPlatform.Api
+dotnet user-secrets set "Razorpay:KeyId" "rzp_test_..."
+dotnet user-secrets set "Razorpay:KeySecret" "..."
+dotnet user-secrets set "Razorpay:ProPlanId" "plan_..."
+dotnet user-secrets set "Razorpay:WebhookSecret" "pick-any-long-random-string"
+```
+
+bash:
+
+```bash
+export Razorpay__KeyId=rzp_test_... Razorpay__KeySecret=... Razorpay__ProPlanId=plan_... Razorpay__WebhookSecret=pick-any-long-random-string
+```
+
+5. Under **Webhooks**, add `https://<public-url>/api/billing/webhook`, use the same webhook secret, and tick `subscription.activated`, `subscription.charged`,
+   `subscription.halted`, `subscription.cancelled` and `subscription.completed`. Razorpay can't reach `localhost`, so use a free tunnel such as zrok, ngrok or cloudflared.
+   No tunnel? Use the simulated webhook below.
+
+### Try the upgrade
+
+```bash
+curl -X POST http://localhost:5130/api/billing/checkout -H "Authorization: Bearer $TOKEN"
+# open the paymentUrl in a browser and pay with one of Razorpay's test payment methods
+curl http://localhost:5130/api/billing -H "Authorization: Bearer $TOKEN"     # plan, planExpiresAt
+curl http://localhost:5130/api/tenant -H "Authorization: Bearer $TOKEN"      # limits are now Pro's
+```
+
+PowerShell:
+
+```powershell
+$checkout = Invoke-RestMethod "$api/api/billing/checkout" -Method Post -Headers $auth
+$checkout.paymentUrl            # open this in a browser and pay with a Razorpay test payment method
+Invoke-RestMethod "$api/api/billing" -Headers $auth
+Invoke-RestMethod "$api/api/tenant" -Headers $auth
+```
+
+### Simulate the webhook without a tunnel
+
+This is what the integration tests do: build the message, sign it with the webhook secret and post it. Use the `subscriptionId` from the checkout response.
+
+```powershell
+$secret = "pick-any-long-random-string"   # your Razorpay:WebhookSecret
+$body = '{"event":"subscription.charged","payload":{"subscription":{"entity":{"id":"' + $checkout.subscriptionId + '","current_end":1893456000}}}}'
+$hmac = [System.Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($secret))
+$signature = -join ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes($body)) | ForEach-Object { $_.ToString("x2") })
+Invoke-RestMethod "$api/api/billing/webhook" -Method Post -ContentType "application/json" -Body $body `
+  -Headers @{ "X-Razorpay-Signature" = $signature; "X-Razorpay-Event-Id" = "evt_manual_1" }
+```
+
+```bash
+SECRET=pick-any-long-random-string
+BODY='{"event":"subscription.charged","payload":{"subscription":{"entity":{"id":"sub_...","current_end":1893456000}}}}'
+SIGNATURE=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | awk '{print $NF}')
+curl -X POST http://localhost:5130/api/billing/webhook -H "Content-Type: application/json" \
+  -H "X-Razorpay-Signature: $SIGNATURE" -H "X-Razorpay-Event-Id: evt_manual_1" -d "$BODY"
+```
+
+Send it again with the same `X-Razorpay-Event-Id`: the answer is still 200, and nothing changes.
+
+| Endpoint | Who | What it does |
+|---|---|---|
+| `POST /api/billing/checkout` | Owner | Starts an upgrade. 409 if already Pro, 502 if Razorpay can't be reached, 503 if billing isn't configured. |
+| `GET /api/billing` | Owner | Plan, and until when Pro is paid for. |
+| `POST /api/billing/webhook` | Razorpay (signed) | Applies payment events. |
 
 ### Two places where tenant isolation is not automatic
 
@@ -228,7 +328,7 @@ limit, which is fine for a soft limit like this. A hard limit would need a datab
 src/
   SaaSPlatform.Api/            ASP.NET Core Web API (controllers)
   SaaSPlatform.Core/           entities, interfaces and business rules (no framework dependencies)
-  SaaSPlatform.Infrastructure/ EF Core, Redis, Stripe
+  SaaSPlatform.Infrastructure/ EF Core, Redis, Razorpay
 tests/
   SaaSPlatform.UnitTests/        business rules, without a database
   SaaSPlatform.IntegrationTests/ the real API in memory, called over HTTP
