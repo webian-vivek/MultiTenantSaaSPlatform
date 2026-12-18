@@ -47,7 +47,7 @@ services:
       Razorpay__KeySecret: ${Razorpay__KeySecret:-}
       Razorpay__ProPlanId: ${Razorpay__ProPlanId:-}
       Razorpay__WebhookSecret: ${Razorpay__WebhookSecret:-}
-      Platform__AdminEmails__0: ${ADMIN_EMAIL:-}
+      Platform__AdminEmails__0: ${ADMIN_EMAIL:-platform@demo.test}
 
 volumes:
   saas-sqlserver-data:

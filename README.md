@@ -55,6 +55,22 @@ Invoke-RestMethod http://localhost:5130/health/live
 
 It returns `Healthy`. In development the API applies the EF Core migrations on start, so the database is created for you.
 
+### Demo data (development only)
+
+When the API runs as `Development` (which is the default for `dotnet run` and for the Docker setup), it creates sample data on start, so you can try everything without signing up first.
+It is safe to restart: anything that exists is left alone, and a deleted demo user comes back.
+
+| Email | Password | What it is |
+|---|---|---|
+| `owner@demo.test` | `Demo_Passw0rd!` | Owner of "Demo Organisation" (Free plan, 2 sample projects with tasks) |
+| `admin@demo.test` | `Demo_Passw0rd!` | Admin in the same organisation |
+| `member@demo.test` | `Demo_Passw0rd!` | Member in the same organisation |
+| `owner@globex.test` | `Demo_Passw0rd!` | Owner of a second organisation, "Globex Demo", to try tenant isolation |
+| `platform@demo.test` | `Demo_Passw0rd!` | The platform admin for the `/api/admin` endpoints |
+
+It never runs in production: it needs the `Development` environment **and** `DemoData:Enabled=true` (set only in `appsettings.Development.json`). The passwords are public, so never use this setup anywhere that is reachable from the internet.
+Set `DemoData:Enabled` to `false` to turn it off.
+
 ### Sign up an organisation and log in
 
 Every endpoint needs a token except the health checks, `/api/auth/signup`, `/api/auth/login`, `/api/auth/accept-invite` and the Razorpay webhook.
@@ -486,16 +502,16 @@ and tests that try to read another tenant's data through the tenant-owned endpoi
 
 1. In Postman choose **Import** and select the file.
 2. Start the API (see "Run it locally"). The `baseUrl` variable is `http://localhost:5130`. Use `http://localhost:8081` if you run the API in Docker.
-3. Run **Auth > Sign up**, then **Auth > Login**. Login saves the token in a collection variable, and every other request uses it.
+3. Run **Auth > Login**. It uses the demo owner from "Demo data" above and saves the token in a collection variable, and every other request uses it. (**Sign up** also works: it answers 409 if the demo owner already exists, which the collection accepts.)
 4. Run **Projects and tasks > Create project**, then the task requests. Each one saves the ids it needs (`projectId`, `taskId`), so you can run them in order.
 
-To see tenant isolation, change the `email` variable (and sign-up body), sign up and log in a second organisation, then ask for the first one's project id: you get 404.
+To see tenant isolation, run **Projects and tasks > List projects**, copy a project id, then change the `email` variable to `owner@globex.test`, run **Login** and ask for that project id: you get 404.
 
 Notes:
 - Requests that need setup you have not done are **skipped** instead of failing, so a full run of the collection should show no failures.
 - **Invitations:** with `Notifications:Enabled=false` the invitation email is written to the API console. Copy the code into the `inviteToken` variable, then run **Accept invitation**. After that, **List users** picks the new user, and **Change a user's role** and **Remove a user** work on them. The API refuses to change or remove the only Owner (409), so those two are skipped until a second user exists.
 - **Billing:** the real checkout needs the Razorpay settings (see "Billing with Razorpay"). Without them **Start checkout** answers 503 ("billing is not configured"), which the collection accepts. To test without a public URL, set the `webhookSecret` variable to your `Razorpay__WebhookSecret` (the API needs the same value), run **Start checkout**, then **Simulate webhook (charged)**. Its pre-request script signs the body the same way Razorpay does.
-- **Platform admin:** start the API with `Platform__AdminEmails__0` set (in Docker, set `ADMIN_EMAIL`), sign up with that email, put it in the `adminEmail` variable and set `adminEnabled` to `true`. Then run **Admin login** and the admin requests. They are skipped while `adminEnabled` is `false`.
+- **Platform admin:** the demo platform admin (`platform@demo.test`) is already set up, so **Admin login** and the admin requests run as they are. If you turned the demo data off, start the API with `Platform__AdminEmails__0` set, sign up with that email, put it in the `adminEmail` variable and run them again.
 
 ## Project layout
 

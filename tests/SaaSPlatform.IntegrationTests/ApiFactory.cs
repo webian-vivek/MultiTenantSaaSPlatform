@@ -39,7 +39,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         ["RateLimiting:FreePerMinute"] = "100000",
         ["RateLimiting:ProPerMinute"] = "100000",
         ["RateLimiting:AnonymousPerMinute"] = "100000",
+        ["DemoData:Enabled"] = "false", // appsettings.Development.json turns it on; most tests want an empty database
     };
+
+    /// <summary>The ASP.NET Core environment the API starts in.</summary>
+    public string EnvironmentName { get; init; } = "Development";
 
     public ApiFactory()
     {
@@ -74,6 +78,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         ArgumentNullException.ThrowIfNull(builder);
 
         _connection.Open();
+        builder.UseEnvironment(EnvironmentName);
 
         builder.UseSetting("Jwt:SigningKey", "integration-tests-signing-key-0123456789abcdef");
         builder.UseSetting("Razorpay:WebhookSecret", WebhookSecret);
