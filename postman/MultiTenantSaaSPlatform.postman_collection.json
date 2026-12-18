@@ -242,12 +242,21 @@
                 }
               }
             },
-            "description": "Paste the code from the invitation email (or the API console log) into the `inviteToken` variable first.",
+            "description": "Skipped until you paste the code from the invitation email (or the API console log) into the `inviteToken` variable.",
             "auth": {
               "type": "noauth"
             }
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('inviteToken')) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -708,7 +717,7 @@
                 "users"
               ]
             },
-            "description": "Saves the id of the last user in the list as `userId`, for the two requests below."
+            "description": "Saves the id of a user who is not an Owner as `userId`. The next two requests are skipped if there is none (invite and accept a second user first)."
           },
           "event": [
             {
@@ -717,8 +726,9 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                  "const users = pm.response.json();",
-                  "if (users.length) { pm.collectionVariables.set('userId', users[users.length - 1].id); }"
+                  "// Pick a user who is not an Owner. The API refuses to change or remove the only Owner (409), which is correct.",
+                  "const other = pm.response.json().filter(u => u.role !== 'Owner').pop();",
+                  "pm.collectionVariables.set('userId', other ? other.id : '');"
                 ]
               }
             }
@@ -758,6 +768,15 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('userId')) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -786,6 +805,15 @@
             }
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('userId')) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -826,10 +854,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
-                  "const json = pm.response.json();",
-                  "pm.collectionVariables.set('subscriptionId', json.subscriptionId);",
-                  "console.log('Open this link to pay (Razorpay test mode):', json.paymentUrl);"
+                  "if (pm.response.code === 503) {",
+                  "  pm.test('Billing is not configured on this server (503). Set the Razorpay__* settings to try checkout.', () => pm.expect(pm.response.code).to.eql(503));",
+                  "} else {",
+                  "  pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "  const json = pm.response.json();",
+                  "  pm.collectionVariables.set('subscriptionId', json.subscriptionId);",
+                  "  console.log('Open this link to pay (Razorpay test mode):', json.paymentUrl);",
+                  "}"
                 ]
               }
             }
@@ -893,12 +925,21 @@
                 }
               }
             },
-            "description": "Use this when you have no public URL for Razorpay. Set the `webhookSecret` variable to your Razorpay__WebhookSecret and run Start checkout first. The pre-request script signs the body and makes a new event id each run.",
+            "description": "Use this when you have no public URL for Razorpay. Set the `webhookSecret` variable to your Razorpay__WebhookSecret and run Start checkout first. The pre-request script signs the body and makes a new event id each run. It is skipped unless `subscriptionId` (from Start checkout) and `webhookSecret` are set. The API must have the same secret in Razorpay__WebhookSecret, otherwise it answers 503.",
             "auth": {
               "type": "noauth"
             }
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('subscriptionId') || !pm.collectionVariables.get('webhookSecret')) { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
             {
               "listen": "prerequest",
               "script": {
@@ -1004,6 +1045,15 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get('adminEnabled') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -1054,13 +1104,24 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get('adminEnabled') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                  "const items = pm.response.json().items;",
-                  "if (items.length) { pm.collectionVariables.set('adminTenantId', items[0].id); }"
+                  "if (pm.response.code === 200) {",
+                  "  const items = pm.response.json().items;",
+                  "  if (items.length) { pm.collectionVariables.set('adminTenantId', items[0].id); }",
+                  "}"
                 ]
               }
             }
@@ -1095,6 +1156,15 @@
             }
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get('adminEnabled') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -1141,6 +1211,15 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get('adminEnabled') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -1152,7 +1231,7 @@
           ]
         }
       ],
-      "description": "Only for the platform owner (see Platform__AdminEmails__0 in the README)."
+      "description": "Skipped unless the `adminEnabled` variable is `true`. To use it: start the API with Platform__AdminEmails__0 set to an email (in Docker: ADMIN_EMAIL), sign up with that email, put it in `adminEmail`, set `adminEnabled` to `true`."
     }
   ],
   "variable": [
@@ -1207,6 +1286,10 @@
     {
       "key": "adminTenantId",
       "value": ""
+    },
+    {
+      "key": "adminEnabled",
+      "value": "false"
     }
   ]
 }

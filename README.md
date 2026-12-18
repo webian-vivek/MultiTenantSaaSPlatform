@@ -492,9 +492,10 @@ and tests that try to read another tenant's data through the tenant-owned endpoi
 To see tenant isolation, change the `email` variable (and sign-up body), sign up and log in a second organisation, then ask for the first one's project id: you get 404.
 
 Notes:
-- **Invitations:** with `Notifications:Enabled=false` the invitation email is written to the API console. Copy the code into the `inviteToken` variable, then run **Accept invitation**.
-- **Billing:** the real checkout needs the Razorpay settings (see "Billing with Razorpay"). To test without a public URL, set the `webhookSecret` variable to your `Razorpay__WebhookSecret`, run **Start checkout**, then **Simulate webhook (charged)**. Its pre-request script signs the body the same way Razorpay does.
-- **Platform admin:** set `Platform__AdminEmails__0`, sign up with that email, put it in the `adminEmail` variable, then run **Admin login** and the admin requests.
+- Requests that need setup you have not done are **skipped** instead of failing, so a full run of the collection should show no failures.
+- **Invitations:** with `Notifications:Enabled=false` the invitation email is written to the API console. Copy the code into the `inviteToken` variable, then run **Accept invitation**. After that, **List users** picks the new user, and **Change a user's role** and **Remove a user** work on them. The API refuses to change or remove the only Owner (409), so those two are skipped until a second user exists.
+- **Billing:** the real checkout needs the Razorpay settings (see "Billing with Razorpay"). Without them **Start checkout** answers 503 ("billing is not configured"), which the collection accepts. To test without a public URL, set the `webhookSecret` variable to your `Razorpay__WebhookSecret` (the API needs the same value), run **Start checkout**, then **Simulate webhook (charged)**. Its pre-request script signs the body the same way Razorpay does.
+- **Platform admin:** start the API with `Platform__AdminEmails__0` set (in Docker, set `ADMIN_EMAIL`), sign up with that email, put it in the `adminEmail` variable and set `adminEnabled` to `true`. Then run **Admin login** and the admin requests. They are skipped while `adminEnabled` is `false`.
 
 ## Project layout
 
