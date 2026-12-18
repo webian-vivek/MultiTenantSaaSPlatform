@@ -86,6 +86,64 @@ Invoke-RestMethod "$api/api/auth/me" -Headers $auth
 The JWT signing key in `appsettings.Development.json` is for local use only. Anywhere else, set `Jwt__SigningKey`
 as an environment variable or with `dotnet user-secrets`.
 
+## How tenant isolation works
+
+This is the core of the project. A user from one organisation can never read or change another organisation's data.
+
+1. At login the API puts a signed `tenant_id` claim in the JWT. A client can't change it without breaking the signature.
+2. `HttpContextTenantProvider` (an `ITenantProvider`) reads that claim on every request.
+3. `Project` and `TaskItem` implement `ITenantEntity`, which has a `TenantId`.
+4. In `AppDbContext`, a global query filter adds `WHERE TenantId = <current tenant>` to every query on those tables.
+   Controllers never mention the tenant, so there is nothing to forget.
+5. `SaveChanges` is overridden. It stamps the current tenant on every new row (replacing whatever the caller set),
+   and refuses to move an existing row to another tenant or to save a row when there is no tenant.
+6. With no tenant at all the filter matches nothing, so a missing tenant can never leak data.
+
+Another tenant's project is answered with the same `404` as an id that doesn't exist, so it doesn't even confirm that the id exists.
+
+**The proof:** [`TenantIsolationTests.cs`](tests/SaaSPlatform.IntegrationTests/TenantIsolationTests.cs). Tenant A and tenant B sign up,
+A creates a project and a task, and B tries to read, list, change, delete and add to them. Every attempt must return 404.
+Removing the query filters makes six of these tests fail.
+
+**Where a global filter does not protect you:** raw SQL queries and `IgnoreQueryFilters()` skip it. Use those carefully and review them.
+The only place this repo uses `IgnoreQueryFilters()` is in tests, to look at what was really stored.
+
+### Try projects and tasks
+
+Log in first (see above), then:
+
+```bash
+curl -X POST http://localhost:5130/api/projects -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name":"Website","description":"New company site"}'
+
+# use the "id" from the response
+curl -X POST http://localhost:5130/api/projects/<projectId>/tasks -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"title":"Design homepage"}'
+
+curl http://localhost:5130/api/projects -H "Authorization: Bearer $TOKEN"
+```
+
+PowerShell:
+
+```powershell
+$project = Invoke-RestMethod "$api/api/projects" -Method Post -Headers $auth -ContentType "application/json" `
+  -Body '{"name":"Website","description":"New company site"}'
+
+Invoke-RestMethod "$api/api/projects/$($project.id)/tasks" -Method Post -Headers $auth -ContentType "application/json" `
+  -Body '{"title":"Design homepage"}'
+
+Invoke-RestMethod "$api/api/projects" -Headers $auth
+```
+
+To see isolation yourself, sign up a second organisation, log in as it, and request the first one's project id. You get 404.
+
+| Endpoint | What it does |
+|---|---|
+| `GET/POST /api/projects` | List or create projects in your tenant. |
+| `GET/PUT/DELETE /api/projects/{id}` | Read, change or delete one project. Deleting also deletes its tasks. |
+| `GET/POST /api/projects/{projectId}/tasks` | List or create tasks. `status` is `Todo`, `InProgress` or `Done`. |
+| `GET/PUT/DELETE /api/projects/{projectId}/tasks/{id}` | Read, change or delete one task. |
+
 ## Project layout
 
 ```
