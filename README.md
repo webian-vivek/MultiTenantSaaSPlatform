@@ -6,7 +6,7 @@ A backend for a simple team task tracker sold as SaaS. Organisations sign up, in
 pick a plan and pay through Razorpay in test mode. Each organisation (tenant) sees only its own projects and tasks.
 The task tracker is deliberately basic: the real subject is multi-tenancy, security and subscriptions.
 
-The project was built in eight small pull requests, one per step. Each one has tests and a plain-English description.
+The project was built in eight steps, one pull request each, and every step comes with unit and integration tests.
 
 ## Features
 
@@ -57,7 +57,7 @@ It returns `Healthy`. In development the API applies the EF Core migrations on s
 
 ### Sign up an organisation and log in
 
-Every endpoint except `/health/live`, `/api/auth/signup` and `/api/auth/login` needs a token.
+Every endpoint needs a token except the health checks, `/api/auth/signup`, `/api/auth/login`, `/api/auth/accept-invite` and the Razorpay webhook.
 Sign-up creates the organisation (tenant) on the Free plan and makes you its Owner, in one database transaction.
 
 ```bash
@@ -115,7 +115,7 @@ A creates a project and a task, and B tries to read, list, change, delete and ad
 Removing the query filters makes six of these tests fail.
 
 **Where a global filter does not protect you:** raw SQL queries and `IgnoreQueryFilters()` skip it. Use those carefully and review them.
-The only place this repo uses `IgnoreQueryFilters()` is in tests, to look at what was really stored.
+The application code uses `IgnoreQueryFilters()` in only two places, both explained under "Places where tenant isolation is not automatic" below. The tests also use it, to look at what was really stored.
 
 ### Try projects and tasks
 
@@ -172,19 +172,19 @@ A user's role is read from the token, so a role change shows at their next login
 
 ### Inviting people
 
-An Owner or Admin invites someone by email. The email is sent by [DistributedNotificationService](https://github.com/webian-vivek/DistributedNotificationService)
-(Project 1), with retries and an `Idempotency-Key`, so a retry after a timeout can't send it twice. The email holds a one-time code
+An Owner or Admin invites someone by email. The email is sent by [DistributedNotificationService](https://github.com/webian-vivek/DistributedNotificationService),
+with retries and an `Idempotency-Key`, so a retry after a timeout can't send it twice. The email holds a one-time code
 that is valid for 7 days. Only its SHA-256 hash is stored, so reading the database doesn't reveal a usable code.
 If the email can't be sent, the invitation is kept and the response says `"emailSent": false`.
 
 By default `Notifications:Enabled` is `false`, and the email is written to the API's console log instead, so you can try this
-without running Project 1. To use Project 1, set `Notifications__Enabled=true` and `Notifications__BaseUrl` to where it runs.
+without running DistributedNotificationService. To send real emails, set `Notifications__Enabled=true` and `Notifications__BaseUrl` to where that service runs.
 
 ```bash
 curl -X POST http://localhost:5130/api/invitations -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"email":"ravi@acme.test","role":"Member"}'
 
-# the person copies the code from the email (or from the API log) and chooses a password
+# the invited person copies the code from the email (or from the API log) and chooses a password
 curl -X POST http://localhost:5130/api/auth/accept-invite -H "Content-Type: application/json" \
   -d '{"token":"<code from the email>","password":"Ravi_Passw0rd!"}'
 ```
@@ -328,7 +328,7 @@ Send it again with the same `X-Razorpay-Event-Id`: the answer is still 200, and 
 - **Users.** Login, sign-up and accepting an invitation must find a user before any tenant is known, so `AppUser` has no query filter.
   `TenantUserService` names the tenant in every query instead, and `UserAndInvitationIsolationTests` proves another tenant gets "not found".
 - **Accepting an invitation.** The person has no login yet, so there is no current tenant and the filter would hide every invitation.
-  `InvitationService.AcceptAsync` is the only `IgnoreQueryFilters()` in the application code. It looks the invitation up by the hash of its secret code,
+  `InvitationService.AcceptAsync` uses `IgnoreQueryFilters()` (the other place is `AdminService`). It looks the invitation up by the hash of its secret code,
   and the new user gets the tenant stored on that invitation.
 - **Admin reads.** `AdminService` reads every tenant on purpose and is only reachable with the `PlatformAdmin` policy.
 - **Usage counts.** `TenantDailyUsage` is written by the hourly job, which has no tenant, so it has no query filter. `UsageService.GetRecentAsync` names the tenant
@@ -455,7 +455,7 @@ This project uses the first one. The others are real options, and the choice is 
 
 Why shared: this product has many small tenants on a Free plan, so the cost and onboarding of the other two would not make sense.
 The risk of the shared model is a forgotten filter, so the app makes it hard to forget: global query filters, the tenant stamped in `SaveChanges`, a fallback policy that needs login,
-and tests that try to read another tenant's data through the tenant-owned endpoints (checked by breaking the filters on purpose).
+and tests that try to read another tenant's data through the tenant-owned endpoints (verified by temporarily removing the filters and seeing those tests fail).
 
 ## Key decisions
 
@@ -466,7 +466,7 @@ and tests that try to read another tenant's data through the tenant-owned endpoi
 - **A paid plan is never trusted forever.** The webhook sets "paid until", and a daily job is the safety net if a webhook is missed. A 2-day grace period avoids downgrading someone because Razorpay was late.
 - **Caches and counters may fail without breaking requests.** Redis down means a warning in the log, plans read from SQL Server and counting paused. Billing and isolation never depend on Redis.
 - **Limits per plan, in one table** (`PlanLimits`), used by sign-up checks, invitations, rate limiting and the API, so a limit is changed in one line.
-- **Plain, boring code.** Controllers call small services. There is no mediator, no generic repository and no AutoMapper, because for this size they would hide the logic instead of helping.
+- **Simple, readable code.** Controllers call small services. There is no mediator, no generic repository and no AutoMapper, because for this size they would hide the logic instead of helping.
 - **Free and open-source packages only.** Hangfire (core), Serilog, StackExchange.Redis, Polly and the EF Core SQL Server provider.
 
 ## What I would do next
