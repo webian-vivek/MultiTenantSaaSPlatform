@@ -4,7 +4,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http.Resilience;
 using Polly;
+using SaaSPlatform.Core.Billing;
 using SaaSPlatform.Core.Notifications;
+using SaaSPlatform.Infrastructure.Billing;
 using SaaSPlatform.Infrastructure.Data;
 using SaaSPlatform.Infrastructure.Identity;
 using SaaSPlatform.Infrastructure.Notifications;
@@ -28,6 +30,15 @@ public static class DependencyInjection
         services.AddScoped<TenantUserService>();
         services.AddScoped<InvitationService>();
         AddNotifications(services, configuration);
+
+        var razorpay = configuration.GetSection(RazorpayOptions.SectionName).Get<RazorpayOptions>() ?? new RazorpayOptions();
+        services.Configure<RazorpayOptions>(configuration.GetSection(RazorpayOptions.SectionName));
+        services.AddHttpClient<IPaymentGateway, RazorpayPaymentGateway>(http =>
+        {
+            http.BaseAddress = new Uri(razorpay.BaseUrl);
+            http.Timeout = TimeSpan.FromSeconds(10);
+        });
+        services.AddScoped<BillingService>();
 
         // AddIdentityCore (not AddIdentity) because this is an API with JWT tokens: no cookies, no login pages.
         services.AddIdentityCore<AppUser>(options =>

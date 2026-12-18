@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Time.Testing;
+using SaaSPlatform.Core.Billing;
 using SaaSPlatform.Core.Notifications;
 using SaaSPlatform.Core.Tenants;
 using SaaSPlatform.Infrastructure.Data;
@@ -23,12 +24,16 @@ namespace SaaSPlatform.IntegrationTests;
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {
     public const string Password = "Test_Passw0rd!";
+    public const string WebhookSecret = "whsec-for-integration-tests";
 
     // An in-memory SQLite database lives only as long as its connection is open, so keep one open for the test.
     private readonly SqliteConnection _connection = new("DataSource=:memory:");
 
     /// <summary>Every email the API tried to send.</summary>
     public FakeNotificationSender Emails { get; } = new();
+
+    /// <summary>Stands in for Razorpay when a checkout is started.</summary>
+    public FakePaymentGateway Payments { get; } = new();
 
     /// <summary>Starts at the real time, because tokens are checked against the real clock. Tests move it forward only after logging in.</summary>
     public FakeTimeProvider Clock { get; } = new(DateTimeOffset.UtcNow);
@@ -40,6 +45,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         _connection.Open();
 
         builder.UseSetting("Jwt:SigningKey", "integration-tests-signing-key-0123456789abcdef");
+        builder.UseSetting("Razorpay:WebhookSecret", WebhookSecret);
 
         builder.ConfigureServices(services =>
         {
@@ -49,6 +55,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
             services.RemoveAll<INotificationSender>();
             services.AddSingleton<INotificationSender>(Emails);
+            services.RemoveAll<IPaymentGateway>();
+            services.AddSingleton<IPaymentGateway>(Payments);
             services.RemoveAll<TimeProvider>();
             services.AddSingleton<TimeProvider>(Clock);
 
@@ -97,14 +105,31 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         return await CreateClientForAsync(email);
     }
 
-    /// <summary>Puts a tenant on the Pro plan directly. Payments come with the Stripe step.</summary>
+    /// <summary>Puts a tenant on the Pro plan directly, as if it had paid. Payments themselves are tested in BillingTests.</summary>
     public async Task UpgradeToProAsync(string tenantName)
     {
         using var scope = Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var tenant = await db.Tenants.SingleAsync(t => t.Name == tenantName);
-        tenant.ChangePlan(Plan.Pro);
+        tenant.StartCheckout($"sub_test_{tenant.Id:N}");
+        tenant.ActivatePro(Clock.GetUtcNow().AddDays(30));
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>Calls the webhook the way Razorpay does: the raw JSON, signed with the webhook secret.</summary>
+    public async Task<HttpResponseMessage> PostWebhookAsync(string json, string eventId, string? signatureOverride = null)
+    {
+        var body = System.Text.Encoding.UTF8.GetBytes(json);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/billing/webhook") { Content = new ByteArrayContent(body) };
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        request.Headers.Add("X-Razorpay-Signature", signatureOverride ?? WebhookSignature.Compute(body, WebhookSecret));
+        if (eventId.Length > 0)
+        {
+            request.Headers.Add("X-Razorpay-Event-Id", eventId);
+        }
+
+        using var client = CreateClient();
+        return await client.SendAsync(request);
     }
 
     protected override void Dispose(bool disposing)

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using SaaSPlatform.Core.Billing;
 using SaaSPlatform.Core.Projects;
 using SaaSPlatform.Core.Tenants;
 using SaaSPlatform.Infrastructure.Identity;
@@ -22,6 +23,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantProvide
     public DbSet<Project> Projects => Set<Project>();
 
     public DbSet<Invitation> Invitations => Set<Invitation>();
+
+    public DbSet<ProcessedWebhookEvent> ProcessedWebhookEvents => Set<ProcessedWebhookEvent>();
 
     public DbSet<TaskItem> Tasks => Set<TaskItem>();
 
@@ -47,6 +50,19 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantProvide
             // The database is the final guard against two organisations with the same slug,
             // even if two sign-ups arrive at the same moment.
             entity.HasIndex(t => t.Slug).IsUnique();
+
+            entity.Property(t => t.RazorpaySubscriptionId).HasMaxLength(100);
+
+            // Webhooks find their tenant by this id, so it must be unique. (Many tenants may have none.)
+            entity.HasIndex(t => t.RazorpaySubscriptionId).IsUnique();
+        });
+
+        // Not tenant-owned and not filtered: webhooks arrive with no tenant, and the event id alone decides "seen before".
+        builder.Entity<ProcessedWebhookEvent>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasMaxLength(ProcessedWebhookEvent.MaxIdLength);
+            entity.Property(e => e.EventName).HasMaxLength(100).IsRequired();
         });
 
         // Many users belong to one tenant.
