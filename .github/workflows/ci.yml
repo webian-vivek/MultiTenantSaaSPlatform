@@ -24,3 +24,5 @@ jobs:
             exit 1
           fi
       - run: dotnet test --no-build -c Release
+      # Proves the Dockerfile still builds. The image is not pushed anywhere.
+      - run: docker build -t saas-platform-api .

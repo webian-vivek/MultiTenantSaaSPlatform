@@ -3,12 +3,12 @@
 ![ci](https://github.com/webian-vivek/MultiTenantSaaSPlatform/actions/workflows/ci.yml/badge.svg)
 
 A backend for a simple team task tracker sold as SaaS. Organisations sign up, invite their users,
-pick a plan and pay through Stripe in test mode. Each organisation (tenant) sees only its own projects and tasks.
+pick a plan and pay through Razorpay in test mode. Each organisation (tenant) sees only its own projects and tasks.
 The task tracker is deliberately basic: the real subject is multi-tenancy, security and subscriptions.
 
-**Status: work in progress.** Built step by step, one pull request per step.
+The project was built in eight small pull requests, one per step. Each one has tests and a plain-English description.
 
-## Planned features
+## Features
 
 - Organisation sign-up that creates the tenant and its first Owner user in one database transaction.
 - Tenant isolation with EF Core global query filters, so no API call can return another tenant's rows.
@@ -18,6 +18,7 @@ The task tracker is deliberately basic: the real subject is multi-tenancy, secur
 - Razorpay subscriptions and webhooks in test mode, and a daily job that downgrades expired subscriptions.
 - Per-tenant usage counters in Redis, cached plan lookups and per-tenant rate limiting.
 - Admin endpoints for the platform owner.
+- Structured logs with a correlation id, and `/health/live` and `/health/ready` checks.
 
 ## Tech stack
 
@@ -31,6 +32,14 @@ You need the .NET 10 SDK and Docker.
 docker compose up -d      # SQL Server on localhost:1435, Redis on localhost:6380
 dotnet run --project src/SaaSPlatform.Api
 ```
+
+Or run the API in Docker too (it then listens on http://localhost:8081 instead of 5130):
+
+```bash
+docker compose --profile api up -d --build
+```
+
+The Docker setup is meant for a local demo: it runs as `Development`, applies the migrations on start and uses a local-only JWT key. A real deployment would run the migrations as a separate step and set its own `Jwt__SigningKey`.
 
 Check the API is up:
 
@@ -408,6 +417,68 @@ The limit depends on the plan (from the cached plan lookup): Free 60, Pro 600. C
 
 Two limits to know about: the counters live in each API instance's memory, so with 3 instances a tenant can make up to 3 times the limit.
 (A shared counter in Redis would fix that.) And behind a load balancer the IP address would be the balancer's, so forwarded headers would have to be switched on first.
+
+## Logging and health checks
+
+**Logs** are written by Serilog. Every request gets a correlation id: the caller's `X-Correlation-Id` if it is short and safe (letters, digits, `-`, `_`, up to 64 characters),
+otherwise a new one. It is sent back in the response header, written on every log line of that request, and added to error responses as `correlationId`.
+Once the caller is logged in, the lines also carry `TenantId` and `UserId`, so you can filter the logs of one tenant. The request line has the method, path (never the query string), status and time taken.
+Log levels and the output format are in the `Serilog` section of `appsettings.json`. The properties are structured, so switching the console to JSON is a one-line change in that section.
+
+```powershell
+Invoke-WebRequest http://localhost:5130/health/live -Headers @{ "X-Correlation-Id" = "my-test-1" } | Select-Object -ExpandProperty Headers
+```
+
+**Health checks** (no token needed):
+
+| Endpoint | Meaning |
+|---|---|
+| `GET /health/live` | The process is running. It checks nothing else, so a database outage never makes an orchestrator restart a healthy process. |
+| `GET /health/ready` | Can the API do its work? SQL Server must be reachable (otherwise 503). Redis is checked too when it is configured, but the API still works without it, so a Redis failure only shows as `Degraded` and the API stays ready. |
+
+The ready answer lists each check and its status. It never includes an exception message, so it can't leak connection details.
+
+## Multi-tenancy: three ways to do it
+
+This project uses the first one. The others are real options, and the choice is the main design decision in a SaaS backend.
+
+| | Shared database, `TenantId` column (this project) | One schema per tenant | One database per tenant |
+|---|---|---|---|
+| Isolation | By code: every query must be filtered. One missed filter leaks data. | By the database: a tenant's tables are separate. A wrong query still can't read another schema without naming it. | Strongest: separate files, separate permissions and backups. |
+| Cost per tenant | Lowest. A new tenant is one row. | Medium. A new tenant needs new tables. | Highest. A new tenant needs a new database. |
+| Onboarding | Instant. | Needs a script that creates the schema. | Needs a script that creates and migrates a database. |
+| Schema changes | One migration for everyone. | Run the migration once per schema. | Run the migration once per database. |
+| Cross-tenant reports | Easy (this is what the admin endpoints do). | Possible, but needs a query over many schemas. | Hard. |
+| Noisy neighbour | A busy tenant slows the others, so rate limits matter. | Same server, same problem. | Can be moved to its own server. |
+| Backup or delete one tenant | Needs queries. | Easier. | Easy: back up or drop the database. |
+| Good fit | Many small tenants, such as a team task tracker. | A few hundred tenants with some compliance needs. | Few, large tenants, or strict rules about where data lives. |
+
+Why shared: this product has many small tenants on a Free plan, so the cost and onboarding of the other two would not make sense.
+The risk of the shared model is a forgotten filter, so the app makes it hard to forget: global query filters, the tenant stamped in `SaveChanges`, a fallback policy that needs login,
+and tests that try to read another tenant's data through the tenant-owned endpoints (checked by breaking the filters on purpose).
+
+## Key decisions
+
+- **Tenant comes from the signed token, never from the request.** A client can't name another tenant, because the `tenant_id` claim can't be changed without breaking the signature.
+- **Roles are checked in one place** (`RoleRules`, plain functions with unit tests), so the rules are easy to read and the last Owner can never be removed.
+- **Invitation codes are stored hashed.** A leaked database does not leak working invitations.
+- **Razorpay webhooks are verified and idempotent.** The signature is checked on the raw body in constant time, and each event id is stored in the same transaction as its effect, so a repeated event does nothing.
+- **A paid plan is never trusted forever.** The webhook sets "paid until", and a daily job is the safety net if a webhook is missed. A 2-day grace period avoids downgrading someone because Razorpay was late.
+- **Caches and counters may fail without breaking requests.** Redis down means a warning in the log, plans read from SQL Server and counting paused. Billing and isolation never depend on Redis.
+- **Limits per plan, in one table** (`PlanLimits`), used by sign-up checks, invitations, rate limiting and the API, so a limit is changed in one line.
+- **Plain, boring code.** Controllers call small services. There is no mediator, no generic repository and no AutoMapper, because for this size they would hide the logic instead of helping.
+- **Free and open-source packages only.** Hangfire (core), Serilog, StackExchange.Redis, Polly and the EF Core SQL Server provider.
+
+## What I would do next
+
+- **Run the rate limiter and the plan cache on Redis only**, so limits are exact across many API instances and a plan change reaches every instance at once (today: up to 1 minute).
+- **Email confirmation and password reset**, and a short-lived access token with a refresh token. Today a removed user's token works until it expires (60 minutes).
+- **Row-level security in SQL Server** as a second wall behind the EF Core filters, so even a raw SQL query can't cross tenants.
+- **Tenant id on the payment events table** and a real payments list per tenant (the admin endpoint shows events only).
+- **Per-tenant data export and deletion** (a GDPR-style request), and soft delete for tenants.
+- **OpenTelemetry traces and metrics** next to the logs, and a dashboard for the usage numbers.
+- **Run the migrations as a separate deployment step**, and a staging environment that pays with Razorpay test keys in CI.
+- **Tests against real SQL Server and Redis** (for example with Testcontainers). Today the integration tests use SQLite and an in-memory counter, so the SQL Server migrations and the Hangfire schedule are only checked by hand.
 
 ## Project layout
 

@@ -1,4 +1,7 @@
 using Hangfire;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using SaaSPlatform.Api.Observability;
+using Serilog;
 using System.Text;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -16,14 +19,41 @@ using SaaSPlatform.Infrastructure.Data;
 using SaaSPlatform.Infrastructure.Identity;
 using SaaSPlatform.Infrastructure.Jobs;
 
+// Until the host is built (and can read appsettings), log to the console so a startup failure is still visible.
+Log.Logger = new LoggerConfiguration().WriteTo.Console(formatProvider: System.Globalization.CultureInfo.InvariantCulture).CreateBootstrapLogger();
+
 var builder = WebApplication.CreateBuilder(args);
+
+// Serilog replaces the default logger. Levels and the output format come from the "Serilog" section of appsettings,
+// so they can be changed per environment without a rebuild.
+// preserveStaticLogger: the integration tests start many hosts in one process, and each would otherwise try to
+// freeze the one shared bootstrap logger and fail.
+builder.Host.UseSerilog(
+    (context, services, logger) => logger
+        .ReadFrom.Configuration(context.Configuration)
+        .ReadFrom.Services(services) // picks up any ILogEventSink registered in DI (the tests use this)
+        .Enrich.FromLogContext(),
+    preserveStaticLogger: true);
 
 // Enums travel as text ("Done"), not numbers, so requests and responses are readable.
 builder.Services.AddControllers()
     .AddJsonOptions(o => o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddOpenApi();
-builder.Services.AddProblemDetails();
-builder.Services.AddHealthChecks();
+// Error responses carry the correlation id, so a user can quote it and you can find the log lines.
+builder.Services.AddProblemDetails(options => options.CustomizeProblemDetails = context =>
+{
+    if (context.HttpContext.Items[CorrelationIdMiddleware.ItemKey] is string id)
+    {
+        context.ProblemDetails.Extensions["correlationId"] = id;
+    }
+});
+// "ready" asks whether the API can do its work. "live" only asks whether the process runs, and checks nothing else,
+// so a database outage makes the API "not ready" (send no traffic) without making it "not alive" (don't restart it).
+var healthChecks = builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("database", tags: [HealthCheckResponse.ReadyTag]);
+if (!string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("Redis")))
+{
+    healthChecks.AddCheck<RedisHealthCheck>("redis", tags: [HealthCheckResponse.ReadyTag]);
+}
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ITenantProvider, HttpContextTenantProvider>();
@@ -67,7 +97,25 @@ builder.Services.AddAuthorizationBuilder()
 
 var app = builder.Build();
 
+app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseExceptionHandler();
+
+// One log line per request: method, path (no query string, so nothing sensitive), status code and time taken.
+// Uses the host's own logger, not the static bootstrap logger (which only writes to the console).
+app.UseSerilogRequestLogging(options =>
+{
+    options.Logger = app.Services.GetRequiredService<Serilog.ILogger>();
+
+    // This line is written after the request is finished, outside the per-request log scope, so the tenant is added here.
+    options.EnrichDiagnosticContext = (diagnostics, http) =>
+    {
+        if (http.User.FindFirst(JwtTokenService.TenantIdClaim)?.Value is { } tenantId)
+        {
+            diagnostics.Set("TenantId", tenantId);
+            diagnostics.Set("UserId", http.User.UserId());
+        }
+    };
+});
 
 if (app.Environment.IsDevelopment())
 {
@@ -85,6 +133,7 @@ if (app.Environment.IsDevelopment())
 await RoleSeeder.SeedAsync(app.Services);
 
 app.UseAuthentication();
+app.UseMiddleware<TenantLogContextMiddleware>();
 app.UseMiddleware<SaaSPlatform.Api.RateLimiting.TenantPlanMiddleware>();
 app.UseRateLimiter();
 app.UseMiddleware<SaaSPlatform.Api.Usage.UsageCountingMiddleware>(); // after the limiter: refused calls are not counted
@@ -92,14 +141,12 @@ app.UseAuthorization();
 
 app.MapControllers();
 
-// "Live" only says the process is running. A "ready" check for SQL Server and Redis comes in the last step.
-app.MapHealthChecks("/health/live").AllowAnonymous();
-
-if (builder.Configuration.GetValue("Hangfire:Enabled", true))
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
 {
-    // Hangfire keeps the schedules in SQL Server. A dashboard is not exposed on purpose: it would need its own login.
-    RecurringJobs.Register(app.Services.GetRequiredService<IRecurringJobManager>());
-}
+    Predicate = check => check.Tags.Contains(HealthCheckResponse.ReadyTag),
+    ResponseWriter = HealthCheckResponse.WriteAsync,
+}).AllowAnonymous();
 
 app.Run();
 

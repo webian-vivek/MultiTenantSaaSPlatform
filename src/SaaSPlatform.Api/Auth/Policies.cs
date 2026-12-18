@@ -6,7 +6,7 @@ public static class Policies
     /// <summary>Owner or Admin: invite people, change roles, remove users.</summary>
     public const string CanManageUsers = nameof(CanManageUsers);
 
-    /// <summary>Owner only: the subscription and payments (added in the Stripe step).</summary>
+    /// <summary>Owner only: the subscription and payments (Razorpay).</summary>
     public const string CanManageBilling = nameof(CanManageBilling);
 
     /// <summary>The platform owner (see PlatformOptions), for the admin endpoints.</summary>
