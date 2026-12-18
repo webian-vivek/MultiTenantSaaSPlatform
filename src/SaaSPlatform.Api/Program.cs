@@ -16,6 +16,7 @@ using SaaSPlatform.Core;
 using SaaSPlatform.Core.Tenants;
 using SaaSPlatform.Infrastructure;
 using SaaSPlatform.Infrastructure.Data;
+using SaaSPlatform.Infrastructure.Demo;
 using SaaSPlatform.Infrastructure.Identity;
 using SaaSPlatform.Infrastructure.Jobs;
 
@@ -131,6 +132,12 @@ if (app.Environment.IsDevelopment())
 }
 
 await RoleSeeder.SeedAsync(app.Services);
+
+// Sample organisations and users for trying the API. Never in production: it needs the Development environment AND the setting.
+if (app.Environment.IsDevelopment() && app.Configuration.GetValue(DemoDataSeeder.ConfigKey, false))
+{
+    await DemoDataSeeder.SeedAsync(app.Services);
+}
 
 app.UseAuthentication();
 app.UseMiddleware<TenantLogContextMiddleware>();

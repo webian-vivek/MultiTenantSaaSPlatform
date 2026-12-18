@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "MultiTenantSaaSPlatform",
-    "description": "Requests for every endpoint. Import postman/MultiTenantSaaSPlatform.postman_collection.json and run Sign up, then Login. Login saves the token, and the other requests use it.\n\nTo see tenant isolation, change the `email` variable, sign up and log in a second organisation, and ask for the first one's project id: you get 404.",
+    "description": "Requests for every endpoint. Import this file, start the API in Development (it creates demo users, see the README), then run Auth > Login. Login saves the token, and the other requests use it.\n\nTo see tenant isolation, create a project as owner@demo.test, then log in as owner@globex.test and ask for that project id: you get 404.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -1239,7 +1239,7 @@
           ]
         }
       ],
-      "description": "Skipped unless the `adminEnabled` variable is `true`. To use it: start the API with Platform__AdminEmails__0 set to an email (in Docker: ADMIN_EMAIL), sign up with that email, put it in `adminEmail`, set `adminEnabled` to `true`."
+      "description": "Uses the demo platform admin (platform@demo.test). Skipped if the `adminEnabled` variable is not `true`. Without the demo data, start the API with Platform__AdminEmails__0 set to an email, sign up with it, put it in `adminEmail`, and set `adminEnabled` to `true`."
     }
   ],
   "variable": [
@@ -1249,15 +1249,15 @@
     },
     {
       "key": "email",
-      "value": "owner@acme.test"
+      "value": "owner@demo.test"
     },
     {
       "key": "password",
-      "value": "Owner_Passw0rd!"
+      "value": "Demo_Passw0rd!"
     },
     {
       "key": "adminEmail",
-      "value": "admin@platform.test"
+      "value": "platform@demo.test"
     },
     {
       "key": "webhookSecret",
@@ -1297,7 +1297,7 @@
     },
     {
       "key": "adminEnabled",
-      "value": "false"
+      "value": "true"
     }
   ]
 }
