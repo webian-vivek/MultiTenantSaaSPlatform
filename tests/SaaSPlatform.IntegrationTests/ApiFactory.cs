@@ -7,6 +7,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Time.Testing;
+using SaaSPlatform.Core.Notifications;
+using SaaSPlatform.Core.Tenants;
 using SaaSPlatform.Infrastructure.Data;
 
 namespace SaaSPlatform.IntegrationTests;
@@ -15,6 +18,7 @@ namespace SaaSPlatform.IntegrationTests;
 /// Starts the real API in memory, with SQL Server swapped for an in-memory SQLite database.
 /// SQLite is used instead of EF Core's InMemory provider because it is a real relational database:
 /// it enforces foreign keys, unique indexes and transactions, so those rules are actually tested.
+/// Emails go to a fake sender, and the clock can be moved forward to test expiry.
 /// </summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {
@@ -22,6 +26,12 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
     // An in-memory SQLite database lives only as long as its connection is open, so keep one open for the test.
     private readonly SqliteConnection _connection = new("DataSource=:memory:");
+
+    /// <summary>Every email the API tried to send.</summary>
+    public FakeNotificationSender Emails { get; } = new();
+
+    /// <summary>Starts at the real time, because tokens are checked against the real clock. Tests move it forward only after logging in.</summary>
+    public FakeTimeProvider Clock { get; } = new(DateTimeOffset.UtcNow);
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -37,6 +47,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<IDbContextOptionsConfiguration<AppDbContext>>();
             services.AddDbContext<AppDbContext>(o => o.UseSqlite(_connection));
 
+            services.RemoveAll<INotificationSender>();
+            services.AddSingleton<INotificationSender>(Emails);
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton<TimeProvider>(Clock);
+
             // The migrations are written for SQL Server, so build the SQLite schema straight from the model.
             using var provider = services.BuildServiceProvider();
             using var scope = provider.CreateScope();
@@ -51,6 +66,13 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         return await client.PostAsJsonAsync("/api/auth/signup", new { organisationName, email, password });
     }
 
+    /// <summary>Signs up a new organisation and returns a client logged in as its Owner.</summary>
+    public async Task<HttpClient> SignUpAndLoginAsync(string organisationName, string email)
+    {
+        (await SignUpAsync(organisationName, email)).EnsureSuccessStatusCode();
+        return await CreateClientForAsync(email);
+    }
+
     /// <summary>Logs in and returns a client that sends the token on every request.</summary>
     public async Task<HttpClient> CreateClientForAsync(string email, string password = Password)
     {
@@ -60,6 +82,29 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         var login = await response.Content.ReadFromJsonAsync<LoginDto>();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login!.AccessToken);
         return client;
+    }
+
+    /// <summary>The whole invitation flow: invite, read the code from the email, accept, log in. Returns the new user's client.</summary>
+    public async Task<HttpClient> AddUserAsync(HttpClient inviter, string email, string role)
+    {
+        ArgumentNullException.ThrowIfNull(inviter);
+
+        (await inviter.PostAsJsonAsync("/api/invitations", new { email, role })).EnsureSuccessStatusCode();
+        var code = FakeNotificationSender.TokenIn(Emails.Sent.Last(m => m.Recipient == email));
+
+        using var anonymous = CreateClient();
+        (await anonymous.PostAsJsonAsync("/api/auth/accept-invite", new { token = code, password = Password })).EnsureSuccessStatusCode();
+        return await CreateClientForAsync(email);
+    }
+
+    /// <summary>Puts a tenant on the Pro plan directly. Payments come with the Stripe step.</summary>
+    public async Task UpgradeToProAsync(string tenantName)
+    {
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var tenant = await db.Tenants.SingleAsync(t => t.Name == tenantName);
+        tenant.ChangePlan(Plan.Pro);
+        await db.SaveChangesAsync();
     }
 
     protected override void Dispose(bool disposing)

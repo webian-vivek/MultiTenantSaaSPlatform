@@ -144,6 +144,84 @@ To see isolation yourself, sign up a second organisation, log in as it, and requ
 | `GET/POST /api/projects/{projectId}/tasks` | List or create tasks. `status` is `Todo`, `InProgress` or `Done`. |
 | `GET/PUT/DELETE /api/projects/{projectId}/tasks/{id}` | Read, change or delete one task. |
 
+## Roles, invitations and plan limits
+
+### Roles and policies
+
+| Role | Can do |
+|---|---|
+| Owner | Everything, including billing. Every tenant always has at least one. |
+| Admin | Manage users and invitations (not Owners), and use projects and tasks. |
+| Member | Use projects and tasks. |
+
+Two authorization policies, defined once in `Program.cs` and named in `Policies.cs`:
+`CanManageUsers` (Owner or Admin) guards `/api/users` and `/api/invitations`, and `CanManageBilling` (Owner only) guards the billing endpoints added with Stripe.
+The rules about who may change whose role are plain functions in `RoleRules.cs`, unit tested without a database:
+only an Owner can grant, take away or remove the Owner role, and the last Owner can't be demoted or removed.
+
+A user's role is read from the token, so a role change shows at their next login. A removed user's token keeps working until it expires (60 minutes).
+
+### Inviting people
+
+An Owner or Admin invites someone by email. The email is sent by [DistributedNotificationService](https://github.com/webian-vivek/DistributedNotificationService)
+(Project 1), with retries and an `Idempotency-Key`, so a retry after a timeout can't send it twice. The email holds a one-time code
+that is valid for 7 days. Only its SHA-256 hash is stored, so reading the database doesn't reveal a usable code.
+If the email can't be sent, the invitation is kept and the response says `"emailSent": false`.
+
+By default `Notifications:Enabled` is `false`, and the email is written to the API's console log instead, so you can try this
+without running Project 1. To use Project 1, set `Notifications__Enabled=true` and `Notifications__BaseUrl` to where it runs.
+
+```bash
+curl -X POST http://localhost:5130/api/invitations -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"email":"ravi@acme.test","role":"Member"}'
+
+# the person copies the code from the email (or from the API log) and chooses a password
+curl -X POST http://localhost:5130/api/auth/accept-invite -H "Content-Type: application/json" \
+  -d '{"token":"<code from the email>","password":"Ravi_Passw0rd!"}'
+```
+
+PowerShell:
+
+```powershell
+Invoke-RestMethod "$api/api/invitations" -Method Post -Headers $auth -ContentType "application/json" `
+  -Body '{"email":"ravi@acme.test","role":"Member"}'
+
+Invoke-RestMethod "$api/api/auth/accept-invite" -Method Post -ContentType "application/json" `
+  -Body '{"token":"<code from the email>","password":"Ravi_Passw0rd!"}'
+```
+
+Then Ravi logs in at `/api/auth/login` like anyone else and lands in your tenant with the role you chose.
+
+| Endpoint | Who | What it does |
+|---|---|---|
+| `POST /api/invitations` | Owner, Admin | Invite by email. 409 if the email is registered or already invited, or the plan is full. |
+| `GET /api/invitations` | Owner, Admin | Invitations not yet accepted (expired ones are marked). |
+| `DELETE /api/invitations/{id}` | Owner, Admin | Cancel one. Its code stops working and its seat is freed. |
+| `POST /api/auth/accept-invite` | anyone with a code | Creates the user. The same 400 for an unknown, expired or used code. |
+| `GET /api/users` | Owner, Admin | The users of your tenant and their roles. |
+| `PUT /api/users/{id}/role` | Owner, Admin | Change a role, within the rules above. |
+| `DELETE /api/users/{id}` | Owner, Admin | Remove a user. |
+| `GET /api/tenant` | any member | Your plan and how much of it you have used. |
+
+### Plan limits
+
+| | Users | Projects |
+|---|---|---|
+| Free | 3 | 5 |
+| Pro | 25 | unlimited |
+
+Pending invitations count as users, so you can't send more invitations than you have room for. Going over a limit returns `409` with a message.
+The rules are in `PlanLimits.cs`. Moving to Pro through Stripe comes in the next steps. Two requests at the same moment could slip one item past a
+limit, which is fine for a soft limit like this. A hard limit would need a database constraint or a lock.
+
+### Two places where tenant isolation is not automatic
+
+- **Users.** Login, sign-up and accepting an invitation must find a user before any tenant is known, so `AppUser` has no query filter.
+  `TenantUserService` names the tenant in every query instead, and `UserAndInvitationIsolationTests` proves another tenant gets "not found".
+- **Accepting an invitation.** The person has no login yet, so there is no current tenant and the filter would hide every invitation.
+  `InvitationService.AcceptAsync` is the only `IgnoreQueryFilters()` in the application code. It looks the invitation up by the hash of its secret code,
+  and the new user gets the tenant stored on that invitation.
+
 ## Project layout
 
 ```

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SaaSPlatform.Core.Projects;
 using SaaSPlatform.Infrastructure.Data;
+using SaaSPlatform.Infrastructure.Tenants;
 
 namespace SaaSPlatform.Api.Projects;
 
@@ -14,7 +15,7 @@ public sealed record ProjectResponse(Guid Id, string Name, string? Description, 
 // "not found" for another tenant's project is the same 404 as for an id that doesn't exist.
 [ApiController]
 [Route("api/projects")]
-public class ProjectsController(AppDbContext db, TimeProvider clock) : ControllerBase
+public class ProjectsController(AppDbContext db, PlanService plans, TimeProvider clock) : ControllerBase
 {
     [HttpGet]
     public async Task<IReadOnlyList<ProjectResponse>> List(CancellationToken ct)
@@ -37,6 +38,14 @@ public class ProjectsController(AppDbContext db, TimeProvider clock) : Controlle
     public async Task<ActionResult<ProjectResponse>> Create(ProjectRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        var usage = await plans.GetUsageAsync(ct);
+        if (!usage.CanCreateProject)
+        {
+            return Problem(
+                $"Your {usage.Plan} plan allows {usage.Limit.MaxProjects} projects. Upgrade to add more.",
+                statusCode: StatusCodes.Status409Conflict);
+        }
 
         var now = clock.GetUtcNow();
         var project = new Project
