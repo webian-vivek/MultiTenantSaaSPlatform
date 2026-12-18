@@ -24,6 +24,9 @@ public class Tenant
 
     public DateTimeOffset CreatedAt { get; private set; }
 
+    /// <summary>Moves the tenant to another plan. Called when a payment succeeds or a subscription ends.</summary>
+    public void ChangePlan(Plan plan) => Plan = plan;
+
     /// <summary>Every new organisation starts on the Free plan.</summary>
     public static Tenant Create(string name, DateTimeOffset now)
     {

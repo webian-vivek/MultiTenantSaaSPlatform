@@ -7,6 +7,7 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using SaaSPlatform.Api.Auth;
 using SaaSPlatform.Api.Tenancy;
+using SaaSPlatform.Core;
 using SaaSPlatform.Core.Tenants;
 using SaaSPlatform.Infrastructure;
 using SaaSPlatform.Infrastructure.Data;
@@ -54,7 +55,9 @@ builder.Services
 // Secure by default: every endpoint needs a logged-in user unless it says [AllowAnonymous].
 // A new controller can't be left open by forgetting an attribute.
 builder.Services.AddAuthorizationBuilder()
-    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
+    .AddPolicy(Policies.CanManageUsers, policy => policy.RequireRole(Roles.Owner, Roles.Admin))
+    .AddPolicy(Policies.CanManageBilling, policy => policy.RequireRole(Roles.Owner));
 
 var app = builder.Build();
 

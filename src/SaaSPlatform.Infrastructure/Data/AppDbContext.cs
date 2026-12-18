@@ -21,6 +21,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantProvide
 
     public DbSet<Project> Projects => Set<Project>();
 
+    public DbSet<Invitation> Invitations => Set<Invitation>();
+
     public DbSet<TaskItem> Tasks => Set<TaskItem>();
 
     // The filters below read this property. EF Core turns it into a query parameter and reads it again for every query,
@@ -69,6 +71,23 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ITenantProvide
             entity.HasMany(p => p.Tasks).WithOne(t => t.Project).HasForeignKey(t => t.ProjectId).OnDelete(DeleteBehavior.Cascade);
 
             entity.HasQueryFilter(p => p.TenantId == CurrentTenantId);
+        });
+
+        builder.Entity<Invitation>(entity =>
+        {
+            entity.HasKey(i => i.Id);
+            entity.Property(i => i.Email).HasMaxLength(320).IsRequired();
+            entity.Property(i => i.Role).HasMaxLength(20).IsRequired();
+            entity.Property(i => i.TokenHash).HasMaxLength(64).IsRequired();
+            entity.Property(i => i.InvitedByUserId).HasMaxLength(450).IsRequired();
+            entity.HasIndex(i => i.TenantId);
+
+            // Accepting looks the invitation up by this hash, and two invitations must never share one.
+            entity.HasIndex(i => i.TokenHash).IsUnique();
+
+            entity.HasOne<Tenant>().WithMany().HasForeignKey(i => i.TenantId).OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasQueryFilter(i => i.TenantId == CurrentTenantId);
         });
 
         builder.Entity<TaskItem>(entity =>
