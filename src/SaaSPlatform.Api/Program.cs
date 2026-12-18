@@ -1,3 +1,4 @@
+using Hangfire;
 using System.Text;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -12,6 +13,7 @@ using SaaSPlatform.Core.Tenants;
 using SaaSPlatform.Infrastructure;
 using SaaSPlatform.Infrastructure.Data;
 using SaaSPlatform.Infrastructure.Identity;
+using SaaSPlatform.Infrastructure.Jobs;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -79,12 +81,19 @@ if (app.Environment.IsDevelopment())
 await RoleSeeder.SeedAsync(app.Services);
 
 app.UseAuthentication();
+app.UseMiddleware<SaaSPlatform.Api.Usage.UsageCountingMiddleware>();
 app.UseAuthorization();
 
 app.MapControllers();
 
 // "Live" only says the process is running. A "ready" check for SQL Server and Redis comes in the last step.
 app.MapHealthChecks("/health/live").AllowAnonymous();
+
+if (builder.Configuration.GetValue("Hangfire:Enabled", true))
+{
+    // Hangfire keeps the schedules in SQL Server. A dashboard is not exposed on purpose: it would need its own login.
+    RecurringJobs.Register(app.Services.GetRequiredService<IRecurringJobManager>());
+}
 
 app.Run();
 

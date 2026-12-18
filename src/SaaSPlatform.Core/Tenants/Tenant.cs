@@ -53,6 +53,28 @@ public class Tenant
     }
 
     /// <summary>
+    /// How long after the paid period ends a tenant keeps Pro before the daily job downgrades it. The renewal charge and its webhook
+    /// normally arrive within minutes, so this only protects against a late or missed webhook.
+    /// </summary>
+    public static readonly TimeSpan ExpiryGrace = TimeSpan.FromDays(2);
+
+    /// <summary>
+    /// Downgrades a Pro tenant whose paid period ended more than <see cref="ExpiryGrace"/> ago, because no renewal webhook arrived.
+    /// Like a failed payment, it keeps the subscription, so a late "charged" event still restores Pro.
+    /// </summary>
+    /// <returns>True if the tenant was downgraded.</returns>
+    public bool ExpireIfOverdue(DateTimeOffset now)
+    {
+        if (Plan != Plan.Pro || PlanExpiresAt is not { } expiresAt || now <= expiresAt + ExpiryGrace)
+        {
+            return false;
+        }
+
+        SuspendPro();
+        return true;
+    }
+
+    /// <summary>
     /// Payment failed for good. Back to Free, but the subscription is kept,
     /// so a later successful charge (the customer fixed their card) puts the tenant back on Pro.
     /// </summary>

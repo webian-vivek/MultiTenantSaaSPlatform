@@ -1,9 +1,16 @@
+using Hangfire;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http.Resilience;
 using Polly;
+using StackExchange.Redis;
+using SaaSPlatform.Core.Usage;
+using SaaSPlatform.Infrastructure.Caching;
+using SaaSPlatform.Infrastructure.Jobs;
+using SaaSPlatform.Infrastructure.Usage;
 using SaaSPlatform.Core.Billing;
 using SaaSPlatform.Core.Notifications;
 using SaaSPlatform.Infrastructure.Billing;
@@ -39,6 +46,8 @@ public static class DependencyInjection
             http.Timeout = TimeSpan.FromSeconds(10);
         });
         services.AddScoped<BillingService>();
+        AddCachingAndUsage(services, configuration);
+        AddBackgroundJobs(services, configuration, connectionString);
 
         // AddIdentityCore (not AddIdentity) because this is an API with JWT tokens: no cookies, no login pages.
         services.AddIdentityCore<AppUser>(options =>
@@ -93,5 +102,57 @@ public static class DependencyInjection
         {
             services.AddSingleton<INotificationSender, LogOnlyNotificationSender>();
         }
+    }
+
+    private static void AddCachingAndUsage(IServiceCollection services, IConfiguration configuration)
+    {
+        var redis = configuration.GetConnectionString("Redis");
+
+        services.AddHybridCache();
+        services.AddScoped<TenantPlanCache>();
+        services.AddScoped<UsageService>();
+        services.TryAddSingleton(TimeProvider.System);
+
+        if (string.IsNullOrWhiteSpace(redis))
+        {
+            // No Redis: the plan cache stays in memory and the counter is in memory too (fine for one instance).
+            services.AddSingleton<InMemoryUsageCounter>();
+            services.AddSingleton<IUsageCounter>(sp => sp.GetRequiredService<InMemoryUsageCounter>());
+            return;
+        }
+
+        services.AddStackExchangeRedisCache(options => options.Configuration = redis);
+        services.AddSingleton<IConnectionMultiplexer>(_ =>
+        {
+            var options = ConfigurationOptions.Parse(redis);
+            options.AbortOnConnectFail = false; // start even if Redis is down, and keep trying to connect
+            options.ConnectTimeout = 2000;
+            options.SyncTimeout = 2000;
+            options.AsyncTimeout = 2000;
+            return ConnectionMultiplexer.Connect(options);
+        });
+        services.AddSingleton<IUsageCounter, RedisUsageCounter>();
+    }
+
+    private static void AddBackgroundJobs(IServiceCollection services, IConfiguration configuration, string connectionString)
+    {
+        services.AddScoped<ExpiryEmailJob>();
+        services.AddScoped<ExpireSubscriptionsJob>();
+        services.AddScoped<FlushUsageJob>();
+
+        if (!configuration.GetValue("Hangfire:Enabled", true))
+        {
+            // Tests and small setups: no Hangfire. The email is sent right away instead of queued.
+            services.AddScoped<IExpiryNotifier, InlineExpiryNotifier>();
+            return;
+        }
+
+        services.AddHangfire(config => config
+            .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
+            .UseSimpleAssemblyNameTypeSerializer()
+            .UseRecommendedSerializerSettings()
+            .UseSqlServerStorage(connectionString));
+        services.AddHangfireServer();
+        services.AddScoped<IExpiryNotifier, HangfireExpiryNotifier>();
     }
 }

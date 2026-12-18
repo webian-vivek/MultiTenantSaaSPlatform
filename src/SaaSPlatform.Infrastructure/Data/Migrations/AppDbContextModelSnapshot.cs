@@ -327,6 +327,22 @@ namespace SaaSPlatform.Infrastructure.Data.Migrations
                     b.ToTable("Tenants");
                 });
 
+            modelBuilder.Entity("SaaSPlatform.Core.Usage.TenantDailyUsage", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date");
+
+                    b.Property<long>("Calls")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("TenantId", "Day");
+
+                    b.ToTable("TenantDailyUsage");
+                });
+
             modelBuilder.Entity("SaaSPlatform.Infrastructure.Identity.AppUser", b =>
                 {
                     b.Property<string>("Id")
@@ -475,6 +491,15 @@ namespace SaaSPlatform.Infrastructure.Data.Migrations
                 });
 
             modelBuilder.Entity("SaaSPlatform.Core.Tenants.Invitation", b =>
+                {
+                    b.HasOne("SaaSPlatform.Core.Tenants.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SaaSPlatform.Core.Usage.TenantDailyUsage", b =>
                 {
                     b.HasOne("SaaSPlatform.Core.Tenants.Tenant", null)
                         .WithMany()

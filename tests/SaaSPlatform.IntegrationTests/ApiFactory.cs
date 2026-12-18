@@ -11,6 +11,8 @@ using Microsoft.Extensions.Time.Testing;
 using SaaSPlatform.Core.Billing;
 using SaaSPlatform.Core.Notifications;
 using SaaSPlatform.Core.Tenants;
+using SaaSPlatform.Core.Usage;
+using SaaSPlatform.Infrastructure.Usage;
 using SaaSPlatform.Infrastructure.Data;
 
 namespace SaaSPlatform.IntegrationTests;
@@ -35,6 +37,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     /// <summary>Stands in for Razorpay when a checkout is started.</summary>
     public FakePaymentGateway Payments { get; } = new();
 
+    /// <summary>The live API-call counter. Tests can make it fail, like Redis being down.</summary>
+    public SwitchableUsageCounter UsageCounter { get; private set; } = null!;
+
     /// <summary>Starts at the real time, because tokens are checked against the real clock. Tests move it forward only after logging in.</summary>
     public FakeTimeProvider Clock { get; } = new(DateTimeOffset.UtcNow);
 
@@ -46,6 +51,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
         builder.UseSetting("Jwt:SigningKey", "integration-tests-signing-key-0123456789abcdef");
         builder.UseSetting("Razorpay:WebhookSecret", WebhookSecret);
+        builder.UseSetting("Hangfire:Enabled", "false"); // Hangfire needs SQL Server. Jobs are called directly in the tests.
+        builder.UseSetting("ConnectionStrings:Redis", ""); // empty means the in-memory counter
 
         builder.ConfigureServices(services =>
         {
@@ -57,6 +64,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             services.AddSingleton<INotificationSender>(Emails);
             services.RemoveAll<IPaymentGateway>();
             services.AddSingleton<IPaymentGateway>(Payments);
+            services.RemoveAll<IUsageCounter>();
+            services.AddSingleton<IUsageCounter>(sp => UsageCounter = new SwitchableUsageCounter(sp.GetRequiredService<InMemoryUsageCounter>()));
             services.RemoveAll<TimeProvider>();
             services.AddSingleton<TimeProvider>(Clock);
 
@@ -106,13 +115,13 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     }
 
     /// <summary>Puts a tenant on the Pro plan directly, as if it had paid. Payments themselves are tested in BillingTests.</summary>
-    public async Task UpgradeToProAsync(string tenantName)
+    public async Task UpgradeToProAsync(string tenantName, TimeSpan? paidFor = null)
     {
         using var scope = Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var tenant = await db.Tenants.SingleAsync(t => t.Name == tenantName);
         tenant.StartCheckout($"sub_test_{tenant.Id:N}");
-        tenant.ActivatePro(Clock.GetUtcNow().AddDays(30));
+        tenant.ActivatePro(Clock.GetUtcNow() + (paidFor ?? TimeSpan.FromDays(30)));
         await db.SaveChangesAsync();
     }
 
