@@ -24,6 +24,24 @@ The project was built in eight steps, one pull request each, and every step come
 
 ASP.NET Core (.NET 10), EF Core 10, SQL Server, ASP.NET Core Identity with JWT, Razorpay (test mode), Redis, Docker. Free and open-source packages only.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    user["Tenant user"] -->|"JWT with tenant_id claim"| api["SaaSPlatform.Api"]
+    subgraph pipeline["Request pipeline"]
+        direction TB
+        corr["Correlation id"] --> auth["JWT auth + role policies"] --> rl["Per-tenant rate limit"]
+    end
+    api --- pipeline
+    api -->|"EF Core, global query filter<br/>WHERE TenantId = current"| sql[("SQL Server")]
+    api <-->|"usage counters,<br/>cached plan lookups"| redis[("Redis")]
+    api -->|"create subscription"| rzp["Razorpay (test mode)"]
+    rzp -->|"signed webhook"| api
+    api -->|"invite emails"| notif["DistributedNotificationService"]
+    jobs["Hangfire daily job"] -->|"downgrade expired Pro tenants"| sql
+```
+
 ## Run it locally
 
 You need the .NET 10 SDK and Docker.
@@ -132,6 +150,21 @@ Removing the query filters makes six of these tests fail.
 
 **Where a global filter does not protect you:** raw SQL queries and `IgnoreQueryFilters()` skip it. Use those carefully and review them.
 The application code uses `IgnoreQueryFilters()` in only two places, both explained under "Places where tenant isolation is not automatic" below. The tests also use it, to look at what was really stored.
+
+```mermaid
+sequenceDiagram
+    participant B as Tenant B user
+    participant A as API
+    participant T as ITenantProvider
+    participant E as AppDbContext
+    participant D as SQL Server
+    B->>A: GET /api/projects/{id of tenant A's project}
+    A->>T: read tenant_id from the signed JWT
+    T-->>E: current tenant = B
+    E->>D: SELECT ... WHERE Id = @id AND TenantId = B
+    D-->>E: no rows
+    A-->>B: 404 Not Found, same as an id that does not exist
+```
 
 ### Try projects and tasks
 
@@ -266,6 +299,27 @@ the primary key on the id lets only one save, and the other's changes are rolled
 Razorpay's signature has no timestamp, so this event id is also what stops an old captured message from being replayed.
 
 **Downgrading does not delete anything.** Existing users and projects stay. The tenant just can't add more until it is under the Free limits.
+
+```mermaid
+sequenceDiagram
+    participant O as Owner
+    participant A as API
+    participant R as Razorpay
+    participant D as SQL Server
+    O->>A: POST /api/billing/checkout
+    A->>R: create Pro subscription
+    A->>D: save subscription id (plan still Free)
+    A-->>O: paymentUrl
+    O->>R: pay on hosted page
+    R->>A: POST /api/billing/webhook + X-Razorpay-Signature
+    A->>A: verify HMAC-SHA256 signature
+    alt event id already processed
+        A-->>R: 200, skipped
+    else new event
+        A->>D: change plan + save event id, one transaction
+        A-->>R: 200
+    end
+```
 
 ### Set it up
 
