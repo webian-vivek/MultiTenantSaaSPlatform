@@ -111,6 +111,7 @@ public static class DependencyInjection
         services.AddHybridCache();
         services.AddScoped<TenantPlanCache>();
         services.AddScoped<UsageService>();
+        services.AddScoped<SaaSPlatform.Infrastructure.Admin.AdminService>();
         services.TryAddSingleton(TimeProvider.System);
 
         if (string.IsNullOrWhiteSpace(redis))

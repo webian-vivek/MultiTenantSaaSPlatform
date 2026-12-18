@@ -31,6 +31,29 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     // An in-memory SQLite database lives only as long as its connection is open, so keep one open for the test.
     private readonly SqliteConnection _connection = new("DataSource=:memory:");
 
+    public const string AdminEmail = "platform@owner.test";
+
+    private readonly Dictionary<string, string> _settings = new()
+    {
+        // High by default so ordinary tests never hit the limit. The rate limit tests lower these.
+        ["RateLimiting:FreePerMinute"] = "100000",
+        ["RateLimiting:ProPerMinute"] = "100000",
+        ["RateLimiting:AnonymousPerMinute"] = "100000",
+    };
+
+    public ApiFactory()
+    {
+    }
+
+    /// <summary>Starts the API with some settings changed, for example <c>("RateLimiting:FreePerMinute", "3")</c>.</summary>
+    public ApiFactory(params (string Key, string Value)[] settings)
+    {
+        foreach (var (key, value) in settings)
+        {
+            _settings[key] = value;
+        }
+    }
+
     /// <summary>Every email the API tried to send.</summary>
     public FakeNotificationSender Emails { get; } = new();
 
@@ -51,6 +74,12 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
         builder.UseSetting("Jwt:SigningKey", "integration-tests-signing-key-0123456789abcdef");
         builder.UseSetting("Razorpay:WebhookSecret", WebhookSecret);
+        builder.UseSetting("Platform:AdminEmails:0", AdminEmail);
+        foreach (var (key, value) in _settings)
+        {
+            builder.UseSetting(key, value);
+        }
+
         builder.UseSetting("Hangfire:Enabled", "false"); // Hangfire needs SQL Server. Jobs are called directly in the tests.
         builder.UseSetting("ConnectionStrings:Redis", ""); // empty means the in-memory counter
 
